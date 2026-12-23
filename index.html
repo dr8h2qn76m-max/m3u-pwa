@@ -2,117 +2,406 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="M3U Importer">
+<meta name="theme-color" content="#000000">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://multim3uimporter.ce-b57.workers.dev https://www.qobuz.com https://api.spotify.com https://www.googleapis.com;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.scdn.co https://*.spotifycdn.com https://static.qobuz.com https://i.ytimg.com; connect-src 'self' https://multim3uimporter.ce-b57.workers.dev https://api.spotify.com https://accounts.spotify.com https://www.googleapis.com https://openrouter.ai https://api.anthropic.com; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>M3U Multi-Importer</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
 <style>
-  :root { --bg: #0f1423; --card: rgba(255,255,255,0.06); --accent: #00d4ff; --pink: #ff2a85; --sp: #1db954; --yt: #ff0033; --text: #f0f4f8; --muted: #8b9bb4; }
-  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; }
-  body { margin: 0; padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); background: var(--bg); color: var(--text); min-height: 100vh; }
-  .header { display: flex; justify-content: space-between; align-items: center; padding: 14px 0 10px; gap: 8px; }
-  h1 { font-size: 16px; margin: 0; letter-spacing: 0.5px; }
-  .h-actions { display: flex; gap: 6px; align-items: center; }
-  select, input, textarea { width: 100%; padding: 12px; margin: 6px 0; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12); background: var(--card); color: var(--text); font-size: 15px; }
-  select { width: auto; padding: 6px 10px; }
-  .btn-wipe { padding: 7px 10px; border-radius: 10px; border: 1px solid rgba(239,68,68,0.45); background: rgba(239,68,68,0.16); color: #fca5a5; font-size: 12px; font-weight: 700; cursor: pointer; }
-  .tabs { display: flex; gap: 6px; margin: 8px 0 12px; }
-  .tab { flex: 1; padding: 10px 6px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12); background: var(--card); color: var(--muted); font-weight: 700; font-size: 13px; cursor: pointer; }
-  .tab.active[data-p="qobuz"] { background: rgba(0,212,255,0.18); border-color: var(--accent); color: var(--accent); }
-  .tab.active[data-p="spotify"] { background: rgba(29,185,84,0.18); border-color: var(--sp); color: var(--sp); }
-  .tab.active[data-p="ytmusic"] { background: rgba(255,0,51,0.18); border-color: var(--yt); color: #ff4d6d; }
-  .row { display: flex; gap: 10px; margin-top: 10px; }
-  button.action { flex: 1; padding: 13px; border: none; border-radius: 12px; font-weight: 700; font-size: 14px; color: #fff; cursor: pointer; }
-  .btn-ai { background: var(--pink); }
-  .btn-go { background: var(--accent); color: #0b1020; }
-  .btn-sec { background: rgba(255,255,255,0.12); }
-  .toggle { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; font-size: 14px; color: var(--muted); }
-  .toggle input { width: auto; margin: 0; transform: scale(1.2); }
-  details.adv { margin-top: 14px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 10px 12px; }
-  details.adv summary { font-size: 13px; color: var(--muted); cursor: pointer; font-weight: 600; list-style: none; }
-  details.adv summary::-webkit-details-marker { display: none; }
-  details.adv[open] summary { margin-bottom: 8px; color: var(--text); }
-  .log { margin-top: 14px; padding: 12px; border-radius: 12px; background: rgba(0,0,0,0.55); font-family: ui-monospace, monospace; font-size: 12px; color: #4ade80; min-height: 120px; max-height: 260px; overflow-y: auto; white-space: pre-wrap; }
-  .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); padding: 20px; align-items: center; justify-content: center; }
-  .modal.open { display: flex; }
-  .modal-card { width: 100%; max-width: 420px; background: #161d31; border-radius: 18px; padding: 18px; border: 1px solid rgba(255,255,255,0.1); }
-  .hidden { display: none; }
+  /* Les ressorts : interrupteurs et lentille dépassent un peu leur but, panneaux et pochette se posent sans rebond */
+  @property --x { syntax: "<number>"; inherits: true; initial-value: 0; }
+  @property --p { syntax: "<number>"; inherits: true; initial-value: 0; }
+  @property --v { syntax: "<number>"; inherits: true; initial-value: 1; }
+  @property --h1 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+  @property --h2 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+  @property --h3 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+  :root { color-scheme: dark; --dim: rgba(255,255,255,.6); --faint: rgba(255,255,255,.36); --warn: #ffd48a; --bad: #ff9c94; --on: #8e8e93; --kb: 0px; --keys: 0px; --edge: 16px;
+    --spring: cubic-bezier(.3,1.5,.5,1); --soft: cubic-bezier(.2,.9,.3,1); }
+  @supports (transition-timing-function: linear(0,1)) { :root {
+    --spring: linear(0,.104,.324,.563,.766,.913,1.004,1.05,1.064,1.059,1.045,1.03,1.017,1.007,1,.997,.996,.996,.997,.998,.999,.999,1);
+    --soft: linear(0,.08,.246,.429,.594,.727,.826,.896,.943,.973,.99,.999,1.004,1.005,1.005,1.004,1.003,1.003,1.002,1.001,1); } }
+  * { box-sizing: border-box; min-width: 0; margin: 0; -webkit-tap-highlight-color: transparent; }
+  [hidden], [data-screen="home"] .on-list, [data-screen="list"] .on-home { display: none !important; }
+  html { background: #000; -webkit-text-size-adjust: 100%; }
+  body { min-height: calc(100dvh - var(--keys)); display: flex; flex-direction: column; color: #fff; font: 400 16px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; overflow-x: clip; }
+  button, input, textarea, select { font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 0; outline: 0; -webkit-appearance: none; appearance: none; }
+  button, a, select, summary { cursor: pointer; touch-action: manipulation; }
+  button:disabled { cursor: default; }
+  svg { display: block; width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  textarea:focus-visible, #plName:focus-visible, h2:focus-visible { outline: 0; }
+  ::placeholder { color: var(--faint); opacity: 1; }
+  .sr, .status.calm { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* .calm : rien à voir, la phrase reste pour qui écoute l'écran */
+  .press { transition: transform .5s var(--spring); } .press:active:not(:disabled) { transform: scale(.94); transition-duration: .12s; }
+
+  /* Le verre */
+  .glass { background: linear-gradient(180deg, rgba(74,74,80,.42), rgba(28,28,32,.5)); -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%); box-shadow: 0 10px 34px rgba(0,0,0,.38), inset 0 0 14px rgba(255,255,255,.05); }
+  .glass::before, .lens::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; background: linear-gradient(155deg, rgba(255,255,255,.7), rgba(255,255,255,.14) 28%, rgba(255,255,255,.05) 60%, rgba(255,255,255,.4)); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .round { position: relative; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .go { position: relative; flex: 1 1 100%; min-height: 48px; padding: 6px 18px; border-radius: 24px; background: #fff; color: #000; font-weight: 600; font-size: 17px; letter-spacing: -.015em; line-height: 1.2; display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center; text-decoration: none; }
+  .go span { font-weight: 500; opacity: .55; }
+  #openPlaylist { flex: 1 1 0; } .go b { font-weight: 600; }
+  .go.second { background: rgba(255,255,255,.16); color: #fff; }
+  .go:disabled { opacity: .4; }
+  .pill { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 6px 14px; border-radius: 18px; background: rgba(255,255,255,.13); font-size: 15px; font-weight: 500; text-decoration: none; color: inherit; }
+
+  /* L'interrupteur : une vraie case à cocher. --x : sa position ; --p : le doigt est dessus, le rond gonfle et devient verre */
+  .switch { --x: 0; --p: 0; position: relative; flex: none; width: 58px; height: 28px; border-radius: 14px; cursor: pointer; touch-action: pan-y; background: color-mix(in srgb, var(--on) calc(clamp(0, var(--x), 1) * 100%), rgba(255,255,255,.18)); transition: --x .55s var(--spring), --p .3s var(--soft); }
+  .switch:checked { --x: 1; } .switch:active:enabled, .switch.drag { --p: 1; } .switch.drag { transition: --p .3s var(--soft); }
+  .switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 34px; height: 24px; border-radius: 12px; background: rgba(255,255,255,calc(1 - var(--p) * .78)); transform: translateX(calc(var(--x) * 20px)) scale(calc(1 + var(--p) * .42)); box-shadow: 0 2px 8px rgba(0,0,0,.28), inset 0 0 0 calc(var(--p) * 1px) rgba(255,255,255,.7), inset 0 calc(var(--p) * 3px) calc(var(--p) * 6px) rgba(255,255,255,.5); }
+  .switch::after { content: ""; position: absolute; inset: -10px; }
+  .switch:disabled { cursor: default; }
+
+  /* Le choix du service : la lentille suit le doigt */
+  .seg { --x: 0; --p: 0; position: relative; flex: 1; max-width: 420px; height: 48px; padding: 4px; border-radius: 24px; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; touch-action: pan-y; user-select: none; -webkit-user-select: none; transition: --x .55s var(--spring), --p .3s var(--soft); }
+  .seg:active, .seg.drag { --p: 1; } .seg.drag { transition: --p .3s var(--soft); }
+  .seg button { position: relative; z-index: 1; font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: var(--dim); transition: color .25s; }
+  .seg button[aria-pressed="true"] { color: #fff; }
+  .seg:has(button:nth-of-type(2)[aria-pressed="true"]) { --x: 1; } .seg:has(button:nth-of-type(3)[aria-pressed="true"]) { --x: 2; }
+  .lens { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3); border-radius: 20px; pointer-events: none; background: rgba(255,255,255,calc(.18 - var(--p) * .08)); transform: translateX(calc(var(--x) * 100%)) scale(calc(1 + var(--p) * .08), calc(1 + var(--p) * .2)); box-shadow: 0 calc(var(--p) * 8px) calc(var(--p) * 20px) rgba(0,0,0,.35); }
+  .lens::before { opacity: calc(.35 + var(--p) * .65); }
+
+  /* La page, une seule colonne : la barre du haut, la pochette, le champ ou les titres, la capsule. Tout défile ensemble */
+  .top { position: relative; z-index: 5; flex: none; width: calc(100% - 2 * var(--edge)); max-width: 1080px; margin: calc(env(safe-area-inset-top) + 10px) auto 0; display: flex; justify-content: center; gap: 10px; }
+  .gap { flex: 1; }
+  main { position: relative; z-index: 1; flex: 1 0 auto; width: 100%; max-width: 640px; margin: 0 auto; padding: 26px 20px 24px; display: flex; flex-direction: column; }
+  #halo { position: absolute; z-index: 0; inset: 0 0 auto; height: min(620px, 100dvh); pointer-events: none; opacity: .62; transition: --h1 1.4s, --h2 1.4s, --h3 1.4s; background: radial-gradient(80% 62% at 12% 6%, var(--h1), transparent 72%), radial-gradient(80% 60% at 92% 0%, var(--h2), transparent 70%), radial-gradient(90% 52% at 60% 46%, var(--h3), transparent 74%); -webkit-mask: linear-gradient(#000 20%, transparent); mask: linear-gradient(#000 20%, transparent); }
+  [data-screen="home"] #halo { opacity: .3; }
+  .stage { margin: 0 -20px; padding: 0 20px; overflow-x: clip; } /* le disque sort de sa pochette, jamais de l'écran */
+  /* Sur l'accueil, la pochette prend la place qui reste, pour que tout tienne dans l'écran */
+  [data-screen="home"] .stage { flex: 1 0 112px; max-height: 266px; container-type: size; transition: flex .35s; }
+  [data-screen="home"] main:has(#tracks.lines) .stage { flex: 0 0 146px; }
+  .cover { --side: 1; --v: 1; --w: min(236px, 62vw); position: relative; width: var(--w); height: var(--w); margin: 0 auto 26px; translate: calc(var(--v) * -34px); transform-origin: 0 0; transition: --v .7s var(--soft); }
+  [data-screen="home"] .cover { --v: 1.25; margin: 4px 0 26px; translate: none; transition: --v .7s var(--soft), opacity .2s; }
+  @supports (width: 1cqh) { [data-screen="home"] .cover { --w: min(236px, 62vw, 100cqh - 30px); } }
+  .cover:has(.art > *) { --v: .55; } [data-running] .cover { --v: 1.3; }
+  .disc { position: absolute; inset: 3%; transform: translateX(calc(var(--v) * 42%)); }
+  .disc i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle, #000 0 2.4%, color-mix(in srgb, var(--h1) 70%, #e8e4da) 2.8% 15%, #111 15.6% 16%, transparent 16.4%), repeating-radial-gradient(circle, transparent 0 1.6%, rgba(0,0,0,.4) 1.7% 2.2%), conic-gradient(from 20deg, #1b1b1d, #4a4a4f 8%, #151517 18%, #1b1b1d 46%, #55555b 56%, #151517 68%, #1b1b1d); animation: spin 1.8s linear infinite paused; } /* 33 tours et un tiers par minute */
+  [data-running] .disc i { animation-play-state: running; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  .art { position: absolute; inset: 0; border-radius: 6px; overflow: hidden; display: grid; grid-template-columns: repeat(var(--side), 1fr); align-content: start; box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); } .art .blank { visibility: hidden; }
+  /* Les pochettes du mur : une grande à la fois, la même au centre du disque, et une petite par suggestion */
+  .sleeve { position: absolute; inset: 0; border-radius: 6px; overflow: hidden; background: #242427; box-shadow: 0 22px 50px rgba(0,0,0,.55); }
+  .drawn { display: block; width: 100%; height: 100%; stroke: none; } .sleeve .drawn { animation: flip .7s var(--soft) both; }
+  .pa { fill: var(--a); } .pb { fill: var(--b); } .pc { fill: var(--c); } .pd { fill: color-mix(in srgb, var(--a) 60%, #000); } .sb, .sc { fill: none; stroke: var(--b); } .sc { stroke: var(--c); }
+  #label { position: absolute; inset: 33%; border-radius: 50%; overflow: hidden; } #label::after { content: ""; position: absolute; inset: 45%; border-radius: 50%; background: #000; }
+  .art img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; animation: flip .7s var(--soft) both; }
+  @keyframes flip { from { opacity: 0; transform: perspective(500px) rotateY(-80deg) scale(.8); } }
+
+  /* L'accueil : un seul champ */
+  #tracks { display: block; width: 100%; min-height: 88px; resize: none; overflow: hidden; } .twin { position: absolute; visibility: hidden; white-space: pre-wrap; overflow-wrap: break-word; }
+  #tracks, .twin { font-weight: 680; font-size: 34px; line-height: 1.1; letter-spacing: -.034em; caret-color: #fff; }
+  #tracks.lines, .twin.lines { font-weight: 450; font-size: 17px; line-height: 1.6; letter-spacing: -.01em; }
+  .account { margin-top: 18px; } #btnAccount { width: 100%; max-width: 420px; min-height: 54px; border-radius: 27px; font-size: 18px; }
+  main:has(#tracks.lines) .account { order: -1; margin: 4px 0 22px; } /* sous une longue liste, il ne se verrait plus */
+  .account p { font-size: 14px; color: var(--dim); margin-top: 10px; max-width: 34em; }
+  .try { margin-top: auto; padding-top: 24px; } .try button { display: flex; align-items: center; gap: 14px; padding: 5px 0; font-size: 17px; letter-spacing: -.01em; color: var(--dim); text-align: left; } .try .drawn { width: 42px; height: 42px; flex: none; border-radius: 4px; }
+  @media (pointer: coarse) { /* le clavier prend la moitié de l'écran */
+    [data-screen="home"] main:has(#tracks:focus) .stage { flex: 0 0 0px; transition: none; } [data-screen="home"] main:has(#tracks:focus) .cover { opacity: 0; } main:has(#tracks:focus) :is(.try, .account p) { display: none; }
+    main:has(#tracks:focus:not(:placeholder-shown, .lines)) .account { display: none; } } /* il revient quand le clavier se ferme */
+
+  @media (max-height: 720px) { body:has(#status:not([hidden])) .try { display: none; } [data-screen="home"] main { padding-top: 16px; padding-bottom: 16px; } .try { padding-top: 14px; } .try button:last-child { display: none; } .try .drawn { width: 32px; height: 32px; } }
+  @media (max-height: 600px) { body:has(.account:not([hidden])) .try { display: none; } } @media (max-height: 480px) { .try { display: none; } }
+  @media (pointer: coarse) and (max-height: 720px) { [data-screen="home"] main:has(#tracks:focus) { padding-top: 8px; padding-bottom: 6px; } main:has(#tracks:placeholder-shown:focus) .account { margin-top: 10px; } }
+  @media (pointer: coarse) and (max-height: 600px) { #tracks, .twin { font-size: 26px; } }
+
+  /* La playlist */
+  #plName { width: 100%; text-align: center; font-weight: 680; font-size: 30px; line-height: 1.15; letter-spacing: -.035em; text-overflow: ellipsis; }
+  #summary { text-align: center; color: var(--dim); font-size: 15px; margin: 4px 0 18px; min-height: 20px; }
+  .results h2 { font-size: 20px; font-weight: 650; letter-spacing: -.025em; margin: 22px 0 4px; } .results h2 small { display: block; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
+  .results ul { list-style: none; padding: 0; }
+  .results li { display: flex; align-items: center; gap: 14px; padding: 11px 0; }
+  .results li.in { animation: in .7s var(--soft) both; } @keyframes in { from { opacity: 0; transform: translateY(20px); } }
+  .results li > div { flex: 1; }
+  .results li > img, .blank { width: 54px; height: 54px; border-radius: 4px; object-fit: cover; flex: none; background: #242427; transition: opacity .3s, filter .3s; }
+  .results b, .results .by { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .3s; }
+  .results b { font-weight: 550; font-size: 17px; letter-spacing: -.015em; }
+  .results li small { display: block; font-size: 14px; color: var(--dim); }
+  .results li small.tag { overflow-wrap: anywhere; margin-top: 2px; } .results .check-row .tag, .results .refused .tag { color: var(--warn); }
+  .results li.off:not(.check-row) :is(b, .by) { color: var(--faint); } .results li.off:not(.check-row) > img { opacity: .35; filter: grayscale(1); }
+  .results .check-row, .results .none, .results .refused { align-items: flex-start; } .results .check-row .switch, .results .refused .switch { margin-top: 12px; }
+  .links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .field { width: 100%; min-height: 48px; padding: 10px 14px; border-radius: 14px; background: rgba(255,255,255,.1); font-size: 16px; }
+  select.field { padding-right: 36px; text-overflow: ellipsis; background: rgba(255,255,255,.1) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff99' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 10px center / 20px; }
+  .results .field { margin-top: 8px; min-height: 44px; }
+  #btnMore { margin-top: 18px; }
+
+  /* La capsule du bas : l'étape en cours, toujours sous le pouce */
+  .base { position: relative; z-index: 5; flex: none; padding: 0 var(--edge) max(8px, calc(env(safe-area-inset-bottom) + 10px - var(--keys))); }
+  /* Une liste peut être longue, et le clavier cache la moitié de l'écran : la capsule reste alors sous le pouce, sur un fond noir
+     où les titres s'effacent. Ce fond reçoit les appuis, qui éteindraient sinon un titre caché.
+     Pas sur une page de 71 px, Android couché et clavier ouvert : elle la prendrait toute */
+  @media (min-height: 201px) { [data-screen="list"] .base, [data-screen="home"]:has(#tracks.lines) .base { position: sticky; bottom: var(--kb); padding-top: 24px; background: linear-gradient(transparent, #000 24px); } }
+  @media (max-height: 480px) { [data-keys] [data-screen="list"] .base { position: relative; } } /* iPhone couché : elle prendrait 132 des 136 px qui restent */
+  @media (pointer: coarse) and (min-height: 201px) { [data-screen="home"]:has(#tracks:focus:not(:placeholder-shown)) .base { position: sticky; bottom: var(--kb); padding-top: 24px; background: linear-gradient(transparent, #000 24px); } }
+  .dock { position: relative; max-width: 480px; margin: 0 auto; padding: 6px; border-radius: 30px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .dock.beat { animation: beat .55s var(--spring); } @keyframes beat { from { transform: scale(1.035, .93); } }
+  .status { flex: 1 1 100%; padding: 8px 14px 6px; font-size: 15px; line-height: 1.35; white-space: pre-line; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+  .status.bad { color: var(--bad); }
+  [data-running] .dock .status { flex: 1 1 0; padding: 0 4px 0 14px; font-variant-numeric: tabular-nums; }
+  progress { -webkit-appearance: none; appearance: none; flex: 1 1 0; min-width: 70px; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: rgba(255,255,255,.2); }
+  progress::-webkit-progress-bar { background: rgba(255,255,255,.2); } progress::-webkit-progress-value { background: #fff; border-radius: 2px; transition: width .3s; } progress::-moz-progress-bar { background: #fff; }
+  .open { flex: 1; min-height: 48px; padding: 0 14px; display: flex; align-items: center; gap: 12px; font-size: 15px; color: var(--dim); text-align: left; } .open svg { color: #fff; }
+  #count { flex: 1; font-size: 15px; color: var(--dim); }
+  .send { background: #fff; color: #000; transition: opacity .25s, transform .5s var(--spring); } .send.idle { opacity: .28; }
+
+  /* Les panneaux */
+  dialog { position: fixed; inset: auto 8px max(calc(env(safe-area-inset-bottom) + 8px), calc(var(--kb) + 8px)); width: auto; max-width: 560px; max-height: calc(100dvh - var(--keys) - env(safe-area-inset-top) - 40px); margin: 0 auto; padding: 0 22px 22px; border: 0; border-radius: 34px; color: #fff; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; background: linear-gradient(180deg, rgba(58,58,64,.72), rgba(26,26,30,.8)); -webkit-backdrop-filter: blur(34px) saturate(180%); backdrop-filter: blur(34px) saturate(180%); box-shadow: 0 20px 60px rgba(0,0,0,.5), inset 0 0 0 .5px rgba(255,255,255,.3), inset 0 1px 0 rgba(255,255,255,.3); transition: transform .5s var(--soft), overlay .35s allow-discrete, display .35s allow-discrete; }
+  dialog:not([open]) { transform: translateY(calc(100% + 40px)); transition-timing-function: ease-in; transition-duration: .3s; } dialog:has(> .drag) { transition: none; }
+  dialog::backdrop { background: rgba(0,0,0,.5); transition: background .35s, overlay .35s allow-discrete, display .35s allow-discrete; } dialog:not([open])::backdrop { background: transparent; }
+  @starting-style { dialog[open] { transform: translateY(calc(100% + 40px)); } dialog[open]::backdrop { background: transparent; } }
+  .grab { position: sticky; z-index: 3; top: 0; height: 26px; margin: 0 -22px; touch-action: none; cursor: grab; background: linear-gradient(rgba(58,58,64,.94) 50%, transparent); } .grab::after { content: ""; position: absolute; top: 9px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: rgba(255,255,255,.35); }
+  .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 2px 0 10px; }
+  .title .round { width: 40px; height: 40px; background: rgba(255,255,255,.12); } .title svg { width: 18px; height: 18px; }
+  dialog h2 { font-size: 26px; font-weight: 680; letter-spacing: -.03em; line-height: 1.1; }
+  dialog h3 { font-size: 15px; font-weight: 600; margin: 22px 0 2px; }
+  .opt { display: flex; align-items: center; gap: 16px; min-height: 60px; padding: 6px 0; font-size: 17px; letter-spacing: -.01em; } .opt > span, .opt > label { flex: 1; } .opt small { display: block; font-size: 14px; letter-spacing: 0; color: var(--dim); }
+  button.opt { width: 100%; text-align: left; } .opt svg { margin-right: 18px; }
+  .opt .field { width: auto; } .opt.tall { flex-wrap: wrap; gap: 4px 16px; } #aiCount { width: 96px; min-height: 44px; font-size: 20px; font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--dim); text-align: center; font-variant-numeric: tabular-nums; -moz-appearance: textfield; appearance: textfield; } #aiCount::-webkit-inner-spin-button { display: none; }
+  .info.warn { flex: 1 1 100%; margin: 0; color: var(--warn); white-space: pre-line; }
+  .info { font-size: 14px; color: var(--dim); margin: 8px 0; } .info a, .steps a { color: #fff; }
+  dialog label.over { display: block; font-size: 15px; font-weight: 600; margin: 18px 0 8px; }
+  #aiPrompt { display: block; width: 100%; min-height: 76px; resize: none; font-size: 22px; line-height: 1.25; font-weight: 550; letter-spacing: -.02em; }
+  input[type="range"] { --f: 30%; flex: 1 1 100%; height: 34px; touch-action: pan-y; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #fff var(--f), rgba(255,255,255,.2) 0); } input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #fff var(--f), rgba(255,255,255,.2) 0); }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 38px; height: 26px; margin-top: -10px; border-radius: 13px; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.4); } input[type="range"]::-moz-range-thumb { width: 38px; height: 26px; border: 0; border-radius: 13px; background: #fff; }
+  fieldset { border: 0; padding: 0; margin-top: 18px; } legend { font-size: 15px; font-weight: 600; padding: 0; }
+  .card { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 8px 0; cursor: pointer; } .card > span { flex: 1; } .card strong { display: block; font-size: 17px; font-weight: 500; letter-spacing: -.01em; }
+  .card input { order: 2; width: 24px; height: 24px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--faint); transition: box-shadow .35s var(--spring); cursor: pointer; } .card input:checked { box-shadow: inset 0 0 0 7px #fff; }
+  .badge { font-size: 14px; color: var(--dim); } .badge + .badge::before { content: ", "; } .badge.paid { color: var(--warn); }
+  #aiDetails { padding: 0 0 10px; }
+  .cost { font-size: 14px; color: var(--warn); margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; } th, td { text-align: left; padding: 7px 8px 7px 0; vertical-align: top; color: var(--dim); font-weight: 400; } td + td { color: #fff; }
+  dialog .go { width: 100%; }
+  .foot { position: sticky; z-index: 2; bottom: -22px; margin: 0 -22px -22px; padding: 26px 22px 22px; background: linear-gradient(transparent, #222226 26px); } .foot .status { padding: 0 0 12px; } /* le bouton reste sous le pouce, même si le panneau défile */
+  /* Téléphone couché et clavier ouvert, il prendrait toute la place. L'iPhone garde la hauteur de la page, Android la raccourcit. */
+  @media (max-height: 480px) { [data-keys] .foot { position: static; } } @media (max-height: 260px) { .foot { position: static; } }
+  @media (max-height: 340px) and (max-width: 480px) { .foot:has(.status:not([hidden])) { position: static; } } /* petit Android debout : le message allonge le pied */
+  @media (max-height: 200px) { dialog { bottom: 0; max-height: 100dvh; border-radius: 22px; } .grab { height: 0; } .grab::after { content: none; } } /* Android couché, clavier ouvert : 71 px en tout, le panneau les prend */
+  /* Safari iOS teint sa barre avec ce qui passe au bas de l'écran pendant l'ouverture : le bouton blanc n'arrive qu'en fondu, sinon elle reste blanche */
+  .foot { transition: opacity .5s ease-in; } @starting-style { dialog[open] .foot { opacity: 0; } }
+  .two { display: flex; gap: 10px; } .two > div { flex: 3 1 0; } .two > .narrow { flex: 2 1 0; }
+  .two > [hidden] + .narrow { display: flex; align-items: center; justify-content: space-between; } .two > [hidden] + .narrow label { font-size: 17px; font-weight: 400; margin: 0; } .two > [hidden] + .narrow .field { width: auto; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; color: #fff; }
+  summary { font-size: 17px; min-height: 48px; display: flex; align-items: center; list-style: none; } summary::-webkit-details-marker { display: none; } summary svg { margin-left: auto; color: var(--faint); transition: transform .4s var(--spring); } details[open] summary svg { transform: rotate(180deg); }
+  .danger { color: var(--bad); font-size: 17px; min-height: 48px; text-align: left; }
+  .steps { padding: 0; list-style: none; counter-reset: s; } .steps li { counter-increment: s; position: relative; padding: 9px 0 9px 40px; font-size: 16px; } .steps li::before { content: counter(s); position: absolute; left: 0; top: 7px; width: 26px; height: 26px; border-radius: 50%; background: rgba(255,255,255,.14); display: grid; place-items: center; font-size: 14px; font-weight: 600; }
+
+  /* Ordinateur : la pochette à gauche, les titres à droite, comme la page d'un album */
+  @media (min-width: 960px) {
+    :root { --edge: 28px; }
+    [data-screen="home"] #tracks:not(.lines) { font-size: 46px; min-height: 120px; }
+    [data-screen="list"] main { max-width: 1080px; display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 0 72px; align-items: start; padding-left: 28px; padding-right: 28px; }
+    [data-screen="list"] .cover { width: 272px; height: 272px; }
+    .results > h2:first-child { margin-top: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; } }
+  @media (prefers-reduced-transparency: reduce) { .glass, dialog { background: #232326; -webkit-backdrop-filter: none; backdrop-filter: none; } }
+  #qr { width: min(100%, 280px); margin: 14px auto 18px; padding: 14px; border-radius: 18px; background: #fff; } #qr svg { width: 100%; height: auto; stroke: none; fill: #000; }
+  .by-touch { display: none; } @media (hover: none), (pointer: coarse) { .by-mouse { display: none; } .by-touch { display: block; } }
+  #linkDialog .steps + .go { margin: 12px 0 6px; } #linkStatus { padding: 0 0 10px; }
 </style>
 </head>
-<body>
-  <div class="header">
-    <h1>M3U MULTI-IMPORTER</h1>
-    <div class="h-actions">
-      <button class="btn-wipe" id="btnWipe" data-action="0"></button>
-      <select id="lang">
-        <option value="FR">FR</option>
-        <option value="EN">EN</option>
-        <option value="CA">CA</option>
-        <option value="ES">ES</option>
-        <option value="DE">DE</option>
-      </select>
+<body data-screen="home">
+  <svg hidden aria-hidden="true">
+    <symbol id="i-up" viewBox="0 0 24 24"><path stroke-width="2.4" d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 18v-6M9.5 14.5 12 12l2.5 2.5"/></symbol>
+    <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><path stroke-width="2.4" d="m5.5 12.5 4.2 4.2L18.5 7.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 4.5 12.9 10l5.6 2-5.6 2L11 19.5 9.1 14l-5.6-2 5.6-2zM18.5 3.5v4M20.5 5.5h-4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path stroke-width="2.2" d="m14.5 5-7 7 7 7"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3A4.5 4.5 0 0 0 13 4.6l-1.3 1.3M14 10a4.5 4.5 0 0 0-6.4 0l-3 3A4.5 4.5 0 0 0 11 19.4l1.3-1.3"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 7.5 12 3.5l4 4M7 11H5.5v9h13v-9H17"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path stroke-width="2.4" d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="p-waves" viewBox="0 0 200 200"><path class="pa" d="M0 0h200v200H0z"/><path class="sc" stroke-width="3" d="M0 40C50 10 90 80 200 26M0 51C50 23 90 86 200 39M0 62C50 36 90 92 200 52M0 73C50 49 90 98 200 65M0 84C50 62 90 104 200 78M0 95C50 75 90 110 200 91M0 106C50 88 90 116 200 104M0 117C50 101 90 122 200 117M0 128C50 114 90 128 200 130M0 139C50 127 90 134 200 143M0 150C50 140 90 140 200 156M0 161C50 153 90 146 200 169M0 172C50 166 90 152 200 182"/><path class="pb" d="M0 168h200v32H0z"/></symbol>
+    <symbol id="p-rings" viewBox="0 0 200 200"><path class="pa" d="M0 0h200v200H0z"/><circle class="pb" cx="100" cy="100" r="78"/><circle class="pc" cx="100" cy="100" r="50"/><circle class="pa" cx="100" cy="100" r="22"/></symbol>
+    <symbol id="p-sun" viewBox="0 0 200 200"><path class="pa" d="M0 0h200v200H0z"/><circle class="pc" cx="100" cy="112" r="58"/><path class="pb" d="M0 112h200v88H0z"/><path class="sc" stroke-width="5" d="M42 124h116M54 138h92M70 152h60"/></symbol>
+    <symbol id="p-hills" viewBox="0 0 200 200"><path class="pa" d="M0 0h200v200H0z"/><circle class="pc" cx="140" cy="58" r="24"/><path class="pb" d="M0 130C40 90 80 100 110 124S170 150 200 110V200H0z"/><path class="pd" d="M0 164c50-30 90-10 120 0s60 8 80-8v44H0z"/></symbol>
+    <symbol id="p-quarters" viewBox="0 0 200 200"><path class="pa" d="M0 0h200v200H0z"/><path class="pb" d="M0 0h100a100 100 0 0 1-100 100zM200 100v100H100a100 100 0 0 1 100-100z"/><path class="pc" d="M100 0h100v100A100 100 0 0 1 100 0z"/></symbol>
+    <symbol id="p-bars" viewBox="0 0 200 200"><path class="pa" d="M0 0h200v200H0z"/><rect x="22" y="124" width="13" height="62" class="pc"/><rect x="42" y="76" width="13" height="110" class="pb"/><rect x="62" y="102" width="13" height="84" class="pb"/><rect x="82" y="36" width="13" height="150" class="pc"/><rect x="102" y="64" width="13" height="122" class="pb"/><rect x="122" y="16" width="13" height="170" class="pb"/><rect x="142" y="90" width="13" height="96" class="pc"/><rect x="162" y="128" width="13" height="58" class="pb"/></symbol>
+    <symbol id="p-bands" viewBox="0 0 200 200"><path class="pa" d="M0 0h200v200H0z"/><path class="sb" stroke-width="22" d="M-20 60 60-20M-20 120 120-20M-20 180 180-20M0 220 220 0M60 220 220 60M120 220 220 120"/><circle class="pc" cx="142" cy="58" r="30"/></symbol>
+  </svg>
+  <h1 class="sr">M3U Multi-Importer</h1>
+  <div id="halo" aria-hidden="true"></div>
+
+  <header class="top">
+    <button id="btnEdit" class="round glass press on-list" data-lock type="button" data-label="editList"><svg><use href="#i-back"/></svg></button>
+    <span class="gap on-list"></span>
+    <div class="seg glass on-home" id="services" role="group" data-label="createOn">
+      <i class="lens"></i>
+      <button class="tab" type="button" data-lock data-p="qobuz">Qobuz</button>
+      <button class="tab" type="button" data-lock data-p="spotify">Spotify</button>
+      <button class="tab" type="button" data-lock data-p="ytmusic">YouTube</button>
     </div>
-  </div>
+    <button id="btnExport" class="round glass press on-list" data-lock type="button" data-label="exportFile"><svg><use href="#i-share"/></svg></button>
+    <button id="btnSettings" class="round glass press" data-lock type="button" data-label="settings"><svg><use href="#i-tune"/></svg></button>
+  </header>
 
-  <div class="tabs">
-    <button class="tab active" data-p="qobuz" data-action="1">Qobuz</button>
-    <button class="tab" data-p="spotify" data-action="2">Spotify</button>
-    <button class="tab" data-p="ytmusic" data-action="3">YouTube Music</button>
-  </div>
-
-  <input id="plName" type="text" autocomplete="off" oninput="saveCfg()">
-
-  <div class="toggle" id="albumWrap">
-    <span id="lblAlbum"></span>
-    <input id="albumMode" type="checkbox" onchange="saveCfg()">
-  </div>
-
-  <div style="display:flex;gap:8px;margin-bottom:8px;">
-    <button class="action btn-sec" id="btnImportFile" type="button" style="flex:0 0 auto;padding:8px 12px;"></button>
-    <input type="file" id="m3uFileInput" accept=".m3u,.m3u8,audio/x-mpegurl,text/plain" style="display:none;">
-  </div>
-  <textarea id="trackIds" rows="4" autocomplete="off"></textarea>
-
-  <div class="row">
-    <button class="action btn-ai" id="btnAiOpen" data-action="4"></button>
-    <button class="action btn-sec" id="btnExport" type="button"></button>
-    <button class="action btn-go" id="btnStart" data-action="5"></button>
-  </div>
-
-  <div class="log" id="log"></div>
-
-  <details class="adv">
-    <summary id="lblAdv"></summary>
-    <input id="workerUrl" type="url" autocomplete="off" value="https://multim3uimporter.ce-b57.workers.dev" oninput="saveCfg()">
-    <div id="cfg-qobuz">
-      <input id="qToken" type="password" autocomplete="new-password" oninput="saveCfg()">
-      <input id="qAppId" type="text" value="798273057" autocomplete="off" oninput="saveCfg()">
-    </div>
-    <div id="cfg-spotify" class="hidden">
-      <input id="spToken" type="password" autocomplete="new-password" oninput="saveCfg()">
-      <input id="spUser" type="text" autocomplete="off" oninput="saveCfg()">
-    </div>
-    <div id="cfg-ytmusic" class="hidden">
-      <input id="ytToken" type="password" autocomplete="new-password" oninput="saveCfg()">
-    </div>
-  </details>
-
-  <div class="modal" id="aiModal">
-    <div class="modal-card">
-      <h2 id="aiTitle" style="font-size:16px;margin-top:0;"></h2>
-      <input id="aiPlName" type="text" autocomplete="off">
-      <textarea id="aiPrompt" rows="4" autocomplete="off"></textarea>
-      <input id="aiCount" type="number" value="50">
-      <div class="row">
-        <button class="action btn-sec" id="btnCancel" data-action="6"></button>
-        <button class="action btn-ai" id="btnClose" data-action="7"></button>
+  <main>
+    <div class="stage">
+      <div class="cover" id="cover" aria-hidden="true"><div class="disc"><i><b id="label"></b></i></div><div class="sleeve" id="sleeve"></div><div class="art" id="art"></div></div>
+      <div class="on-list">
+        <input id="plName" type="text" autocomplete="off" enterkeyhint="done" data-label="plName">
+        <p id="summary"></p>
       </div>
     </div>
-  </div>
 
-<script src="app.js?v=4" defer></script>
+    <textarea id="tracks" class="on-home" data-lock rows="1" autocomplete="off" autocapitalize="sentences" spellcheck="false" data-label="hint"></textarea>
+    <div class="account on-home" id="account">
+      <button id="btnAccount" class="go press" data-lock type="button"><svg><use href="#i-link"/></svg><b></b></button>
+      <p id="accountText"></p>
+    </div>
+    <div class="try on-home" id="tries">
+      <button type="button"><span data-t="try1"></span></button>
+      <button type="button"><span data-t="try2"></span></button>
+      <button type="button"><span data-t="try3"></span></button>
+    </div>
+
+    <section class="results on-list" id="results" hidden></section>
+  </main>
+
+  <div class="base"><div class="dock glass" id="dock">
+    <div class="status" id="status" role="status" aria-live="polite" hidden></div>
+    <progress id="progress" max="1" value="0" hidden></progress>
+    <button id="btnStop" class="round press" type="button" data-label="stop" hidden><svg><use href="#i-stop"/></svg></button>
+    <button id="btnFile" class="open press" data-lock type="button"><svg><use href="#i-file"/></svg><span data-t="openFile"></span></button>
+    <button id="btnClear" class="round press" data-lock type="button" data-label="clear" hidden><svg><use href="#i-x"/></svg></button>
+    <p id="count" hidden></p>
+    <button id="btnAi" class="round press" data-lock type="button" data-label="ai"><svg><use href="#i-spark"/></svg></button>
+    <button id="btnCheck" class="round send press" type="button"><svg class="on-home"><use href="#i-up"/></svg><span></span></button>
+    <button id="btnCreate" class="go press" type="button" hidden></button>
+    <a id="openPlaylist" class="go press" target="_blank" rel="noopener" hidden><svg><use href="#i-ok"/></svg><b></b></a>
+    <button id="btnNew" class="round press" type="button" data-label="newList" hidden><svg><use href="#i-plus"/></svg></button>
+  </div></div>
+  <input type="file" id="file" accept=".m3u,.m3u8,audio/x-mpegurl,audio/mpegurl,application/vnd.apple.mpegurl,text/plain" hidden>
+
+  <dialog id="aiDialog" aria-labelledby="aiTitle">
+    <div class="grab"></div>
+    <div class="title"><h2 id="aiTitle" tabindex="-1" autofocus data-t="aiTitle"></h2><button id="btnAiCancel" class="round press" type="button" data-label="cancel"><svg><use href="#i-x"/></svg></button></div>
+    <textarea id="aiPrompt" rows="2" data-label="aiPrompt"></textarea>
+    <div class="opt tall"><label for="aiCount"><span data-t="aiCount"></span><small data-t="aiCountHint"></small></label><input id="aiCount" class="field" type="number" inputmode="numeric" min="1"><input id="aiSlider" type="range" min="1" max="200" data-label="aiCount"><p class="info warn" id="aiMany" role="status" hidden></p></div>
+    <label class="opt" id="aiAppendWrap"><span><span data-t="aiAppend"></span><small data-t="aiAppendHint"></small></span><input id="aiAppend" class="switch" type="checkbox" role="switch"></label>
+
+    <fieldset id="aiSources">
+      <legend data-t="aiSource"></legend>
+      <label class="card"><input type="radio" name="aiSource" value="free"><span><strong data-t="srcFree"></strong><span class="badge" data-t="bFree"></span></span></label>
+      <label class="card"><input type="radio" name="aiSource" value="plan"><span><strong data-t="srcPlan"></strong><span class="badge" data-t="bPlan"></span></span></label>
+      <label class="card"><input type="radio" name="aiSource" value="openrouter"><span><strong>OpenRouter</strong><span class="badge paid" data-t="bPaid"></span></span></label>
+      <label class="card"><input type="radio" name="aiSource" value="claude"><span><strong data-t="srcClaude"></strong><span class="badge paid" data-t="bPaid"></span><span class="badge" data-t="bCredit"></span></span></label>
+      <div id="aiDetails">
+        <p class="info" id="aiInfo"></p>
+        <div id="aiCreditBox" data-src="claude">
+          <table>
+            <thead><tr><th data-t="planCol"></th><th data-t="creditCol"></th></tr></thead>
+            <tbody>
+              <tr><td>Free, Pro, Enterprise</td><td data-t="creditNone"></td></tr>
+              <tr><td>Max</td><td data-t="credit100"></td></tr>
+              <tr><td>Ultra</td><td data-t="credit200"></td></tr>
+              <tr><td>Team</td><td data-t="creditTeam"></td></tr>
+            </tbody>
+          </table>
+          <p class="info"><span data-t="creditHow"></span> <a target="_blank" rel="noopener" href="https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans" data-t="officialPage"></a></p>
+          <label class="over" for="claudeKey" data-t="claudeKey"></label>
+          <input id="claudeKey" class="field" type="password" autocomplete="off" placeholder="sk-ant-...">
+          <p class="info"><span data-t="keyInfo"></span> <a target="_blank" rel="noopener" href="https://platform.claude.com/settings/keys" data-t="keyCreate"></a></p>
+        </div>
+        <div data-src="openrouter"><button id="btnOpenRouter" class="pill press" type="button"></button></div>
+        <div class="two" id="aiModelBox">
+          <div id="aiModelChoice"><label class="over" for="aiModel" data-t="model"></label><select id="aiModel" class="field"></select></div>
+          <div class="narrow" id="aiEffortBox"><label class="over" for="aiEffort" data-t="effort"></label><select id="aiEffort" class="field"></select></div>
+        </div>
+        <div id="aiPlanBox" data-src="plan">
+          <ol class="steps">
+            <li><span data-t="planStep1"></span>
+              <div class="links">
+                <a class="pill press" id="openClaude" data-t="openX" data-x="Claude" data-url="https://claude.ai/new" target="_blank" rel="noopener"></a>
+                <a class="pill press" id="openChatGPT" data-t="openX" data-x="ChatGPT" data-url="https://chatgpt.com/" target="_blank" rel="noopener"></a>
+                <a class="pill press" id="openPerplexity" data-t="openX" data-x="Perplexity" data-url="https://www.perplexity.ai/search" target="_blank" rel="noopener"></a>
+              </div></li>
+            <li><label for="aiAnswer" data-t="planStep2"></label></li>
+          </ol>
+          <textarea id="aiAnswer" class="field" rows="3" autocapitalize="off" spellcheck="false"></textarea>
+        </div>
+      </div>
+    </fieldset>
+    <div class="foot">
+      <p class="cost" id="aiCost" hidden></p>
+      <div class="status" id="aiStatus" role="status" aria-live="polite" hidden></div>
+      <button id="btnAiGo" class="go press" type="button"></button>
+    </div>
+  </dialog>
+
+  <dialog id="settingsDialog" aria-labelledby="setTitle">
+    <div class="grab"></div>
+    <div class="title"><h2 id="setTitle" tabindex="-1" autofocus data-t="settings"></h2><button id="btnSettingsClose" class="round press" type="button" data-label="close"><svg><use href="#i-x"/></svg></button></div>
+    <label class="opt" id="albumWrap"><span><span data-t="albumMode"></span><small data-t="albumHint"></small></span><input id="albumMode" class="switch" type="checkbox" role="switch"></label>
+    <button id="btnExportList" class="opt" type="button" hidden><span data-t="exportFile"></span><svg><use href="#i-share"/></svg></button>
+    <h3 data-t="accounts"></h3>
+    <label class="opt"><span>Qobuz<small></small></span><input class="switch" type="checkbox" role="switch" data-account="qobuz"></label>
+    <button id="btnPass" class="pill press" type="button" data-t="passOn" hidden></button>
+    <label class="opt"><span>Spotify<small></small></span><input class="switch" type="checkbox" role="switch" data-account="spotify"></label>
+    <label class="opt"><span>YouTube Music<small></small></span><input class="switch" type="checkbox" role="switch" data-account="ytmusic"></label>
+    <p class="info" data-t="settingsInfo"></p>
+    <div class="opt"><label for="lang" data-t="language"></label>
+      <select id="lang" class="field"><option value="FR">Français</option><option value="EN">English</option><option value="CA">Català</option><option value="ES">Español</option><option value="DE">Deutsch</option></select></div>
+    <details id="advanced"><summary><span data-t="advanced"></span><svg><use href="#i-down"/></svg></summary>
+      <label class="over" for="qAppId" data-t="idQobuz"></label><input id="qAppId" class="field" type="text" inputmode="numeric" autocomplete="off">
+      <div id="boxSpotifyId"><label class="over" for="spClientId" data-t="idSpotify"></label><input id="spClientId" class="field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="info"><span data-t="helpSpotify"></span> <code class="pageUrl"></code></p></div>
+      <button id="btnGoogleId" class="pill press" type="button" data-t="idGoogle"></button>
+    </details>
+    <button id="btnWipe" class="danger" type="button" data-t="wipe"></button>
+  </dialog>
+
+  <dialog id="linkDialog" aria-labelledby="linkTitle">
+    <div class="grab"></div>
+    <div class="title"><h2 id="linkTitle" tabindex="-1" autofocus></h2><button id="btnLinkClose" class="round press" type="button" data-label="close"><svg><use href="#i-x"/></svg></button></div>
+    <div class="status bad" id="linkStatus" role="status" aria-live="polite" hidden></div>
+    <div data-link="qobuz">
+      <div id="qobuzOff">
+        <p class="info" data-t="qobuzIntro"></p>
+        <ol class="steps by-mouse">
+          <li><span data-t="qobuzDrag"></span><div class="links"><a class="pill" id="bookmark" data-t="link" data-x="Qobuz" draggable="true"></a></div></li>
+          <li><span data-t="qobuzOpen"></span><div class="links"><a class="pill press" id="openQobuz" data-t="openX" data-x="Qobuz" href="https://play.qobuz.com/discover"></a></div></li>
+          <li id="qobuzBack"></li>
+        </ol>
+        <ol class="steps by-touch">
+          <li><span data-t="qobuzPc"></span> <code class="pageUrl"></code></li>
+          <li data-t="qobuzScan"></li>
+          <li data-t="qobuzHome"></li>
+        </ol>
+        <button id="btnPasteLink" class="go second press" type="button" data-t="pasteLink"></button>
+      </div>
+      <div id="qobuzOn">
+        <p class="info" data-t="qobuzOther"></p>
+        <div id="qr"></div>
+        <button id="btnCopyLink" class="go second press" type="button"></button>
+        <p class="info" data-t="qrWarn"></p>
+      </div>
+      <details id="qobuzKey"><summary><span data-t="haveKey"></span><svg><use href="#i-down"/></svg></summary>
+        <label class="over" for="qToken" data-t="qToken"></label><input id="qToken" class="field" type="password" autocomplete="off"><p class="info" data-t="helpQobuz"></p>
+      </details>
+    </div>
+    <div data-link="ytmusic">
+      <p class="info" data-t="googleIntro"></p>
+      <details id="googleKey"><summary><span data-t="haveId"></span><svg><use href="#i-down"/></svg></summary>
+      <label class="over" for="ytClientId" data-t="idGoogle"></label><input id="ytClientId" class="field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <p class="info"><span data-t="helpGoogle"></span> <code class="pageUrl"></code></p>
+      <p class="info" data-t="googleWarn"></p>
+      </details>
+    </div>
+  </dialog>
+
+<script src="i18n.js?v=10" defer></script>
+<script src="ui.js?v=10" defer></script>
+<script src="app.js?v=10" defer></script>
 </body>
 </html>
