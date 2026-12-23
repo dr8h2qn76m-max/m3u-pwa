@@ -204,6 +204,7 @@
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; } }
   @media (prefers-reduced-transparency: reduce) { .glass, dialog { background: #232326; -webkit-backdrop-filter: none; backdrop-filter: none; } }
   #qr { width: min(100%, 280px); margin: 14px auto 18px; padding: 14px; border-radius: 18px; background: #fff; } #qr svg { width: 100%; height: auto; stroke: none; fill: #000; }
+  .steps #bookmark { gap: 4px; min-height: 44px; padding: 6px 20px 6px 12px; border-radius: 22px; background: #fff; color: #000; font-weight: 600; cursor: grab; } #bookmark:active { cursor: grabbing; }
   .by-touch { display: none; } @media (hover: none), (pointer: coarse) { .by-mouse { display: none; } .by-touch { display: block; } }
   #linkDialog .steps + .go { margin: 12px 0 6px; } #linkStatus { padding: 0 0 10px; }
 </style>
@@ -219,6 +220,7 @@
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 4.5 12.9 10l5.6 2-5.6 2L11 19.5 9.1 14l-5.6-2 5.6-2zM18.5 3.5v4M20.5 5.5h-4"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path stroke-width="2.2" d="m14.5 5-7 7 7 7"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><path stroke-width="3.4" d="M9 6h0M9 12h0M9 18h0M15 6h0M15 12h0M15 18h0"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3A4.5 4.5 0 0 0 13 4.6l-1.3 1.3M14 10a4.5 4.5 0 0 0-6.4 0l-3 3A4.5 4.5 0 0 0 11 19.4l1.3-1.3"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 7.5 12 3.5l4 4M7 11H5.5v9h13v-9H17"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path stroke-width="2.4" d="m7 10 5 5 5-5"/></symbol>
@@ -369,7 +371,7 @@
       <div id="qobuzOff">
         <p class="info" data-t="qobuzIntro"></p>
         <ol class="steps by-mouse">
-          <li><span data-t="qobuzDrag"></span><div class="links"><a class="pill" id="bookmark" data-t="link" data-x="Qobuz" draggable="true"></a></div></li>
+          <li><span data-t="qobuzDrag"></span><div class="links"><a class="pill" id="bookmark" draggable="true"><svg><use href="#i-grip"/></svg><span data-t="link" data-x="Qobuz"></span></a></div></li>
           <li><span data-t="qobuzOpen"></span><div class="links"><a class="pill press" id="openQobuz" data-t="openX" data-x="Qobuz" href="https://play.qobuz.com/discover"></a></div></li>
           <li id="qobuzBack"></li>
         </ol>
@@ -400,8 +402,8 @@
     </div>
   </dialog>
 
-<script src="i18n.js?v=10" defer></script>
-<script src="ui.js?v=10" defer></script>
-<script src="app.js?v=10" defer></script>
+<script src="i18n.js?v=11" defer></script>
+<script src="ui.js?v=11" defer></script>
+<script src="app.js?v=11" defer></script>
 </body>
 </html>
