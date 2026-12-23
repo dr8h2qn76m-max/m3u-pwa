@@ -2067,7 +2067,7 @@ function qobuzIn(text) {
 const dragText = () => t("qobuzDrag", { x: /Mac/.test(navigator.platform) ? "Cmd" : "Ctrl" });
 
 // Une clé n'est gardée qu'une fois acceptée par Qobuz, à qui l'app fait chercher un titre
-let qobuzTurn = 0; // « Tout effacer » pendant la vérification l'annule
+let qobuzTurn = 0, passTurn = 0; // « Tout effacer » pendant la vérification l'annule ; passTurn : le tour du dernier mot de passe envoyé
 const lockQobuz = on => { $("btnQobuz").disabled = $("btnQobuzPass").disabled = on; };
 async function takeQobuz(token, appId = DEFAULTS.qAppId) {
   const turn = ++qobuzTurn;
@@ -2075,6 +2075,7 @@ async function takeQobuz(token, appId = DEFAULTS.qAppId) {
   const tell = (message, kind) => { if (here) show($("keyStatus"), message, kind); else status(message, kind); };
   lockQobuz(true);
   $("qobuzWays").open = true; // là où « tell » écrit
+  show($("passStatus"), ""); // un mot de passe en attente cède la place
   tell(t("qobuzChecking"));
   const code = await askQobuz("/track/search", { query: "a", limit: 1 }, false, token, appId).then(res => res.status, () => 0);
   if (turn !== qobuzTurn) return;
@@ -2103,24 +2104,31 @@ async function takeQobuz(token, appId = DEFAULTS.qAppId) {
 async function loginQobuz() {
   const email = $("qEmail").value.trim(), password = $("qPass").value, box = $("passStatus"), appId = DEFAULTS.qAppId;
   if (!email || !password) { show(box, t("qobuzPassEmpty"), "bad"); return; }
-  const turn = ++qobuzTurn;
+  const turn = passTurn = ++qobuzTurn;
   lockQobuz(true);
   show(box, t("qobuzChecking"));
   const { code, token } = await askQobuz("/user/login", { email, password, app_id: appId }, true, "", appId)
     .then(async res => ({ code: res.status, token: (await readBody(res)).data.user_auth_token })).catch(() => ({}));
   if (turn !== qobuzTurn) return;
   lockQobuz(false);
-  if (!$("qPass").value) return; // panneau fermé entre-temps : la personne y a renoncé
   if (token) { save({ qToken: token, qAppId: appId }); arrived("qobuz"); return; }
   show(box, code === 429 ? t("slowLater", { x: "Qobuz" }) : t([400, 401].includes(code) ? "qobuzPassBad" : "qobuzPassDown"), "bad");
+}
+
+// Fermer le panneau, c'est renoncer au mot de passe envoyé ; la vérification d'une clé, elle, va à son terme
+function leaveQobuz() {
+  $("qPass").value = "";
+  if (passTurn !== qobuzTurn) return;
+  qobuzTurn++;
+  lockQobuz(false);
 }
 
 // Ce que le serveur permet se règle chez lui : la connexion Qobuz par mot de passe, et l'identifiant Google, public, de YouTube
 // Music. L'app suit sans nouvelle version. Muet, il ne change rien ; un serveur d'avant répond par du texte, et ne permet rien.
 async function askServer() {
-  const res = await fetch(PROXY + "/?reglages").catch(() => null);
-  if (!res || !res.ok) return;
-  const { qobuz, google } = await res.json().catch(() => ({}));
+  const text = await fetch(PROXY + "/?reglages").then(res => res.ok ? res.text() : "").catch(() => "");
+  if (!text) return;
+  const { qobuz, google } = text.startsWith("{") ? JSON.parse(text) : {};
   const server = { qobuz: qobuz === true, google: /^[\w-]+\.apps\.googleusercontent\.com$/.test(google) ? google : "" };
   if (JSON.stringify(server) === JSON.stringify(settings.server)) return;
   save({ server });
@@ -2326,7 +2334,7 @@ function start() {
     renderCount();
   });
   on("qobuzForm", "submit", e => { e.preventDefault(); loginQobuz(); });
-  on("linkDialog", "close", () => { $("qPass").value = ""; $("qr").replaceChildren(); renderAccount(); });
+  on("linkDialog", "close", () => { leaveQobuz(); $("qr").replaceChildren(); renderAccount(); });
   for (const id of ["spClientId", "ytClientId"]) on(id, "change", e => {
     save({ [id]: e.target.value.trim() || DEFAULTS[id] });
     disk.remove("m3u_" + id); // la copie laissée par l'ancienne version
