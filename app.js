@@ -81,7 +81,7 @@ function setBusy(what) {
   stopAsked = false;
   busySince = Date.now();
   document.body.toggleAttribute("data-running", !!what && what !== "other");
-  document.querySelectorAll("[data-lock], #results input, #results select, #results button").forEach(node => { node.disabled = !!what || !!node.locked; }); // locked : un titre déjà dans la playlist
+  document.querySelectorAll("[data-lock], #results input, #results select, #results button").forEach(node => { node.disabled = !!what; });
   if (!what) progress(0, 0);
   renderBar();
 }
@@ -89,25 +89,28 @@ function setBusy(what) {
 // La capsule du bas ne montre que l'étape suivante. « Continuer » passe avant « Créer », qui passe avant « Ouvrir »
 let lastBar = "";
 function renderBar() {
-  const home = onHome(), idle = !busy || busy === "other", writing = home && idle, done = !home && !busy && started(), todo = toSearch(), n = leftTracks().length, text = $("tracks").value.trim();
+  const home = onHome(), idle = !busy || busy === "other", writing = home && idle, done = !home && !busy && started(), todo = toSearch(), n = leftTracks().length, gone = droppedTracks().length, update = changed(), text = $("tracks").value.trim();
   const shown = {
     btnStop: !idle, btnFile: writing && !text, btnClear: writing && !!text, wish: writing && !!text,
-    btnCheck: idle && (home || todo > 0), btnCreate: !home && idle && rows.length > 0 && (n > 0 || (!made && !todo)),
-    openPlaylist: done, btnNew: done
+    btnCheck: idle && (home || todo > 0), btnCreate: !home && idle && rows.length > 0 && (started() ? update : n > 0 || (!made && !todo)),
+    openPlaylist: done && !(todo && update), btnNew: done && !update
   };
   for (const id in shown) $(id).hidden = !shown[id];
   const label = $("btnCheck").lastElementChild;
   $("btnCheck").className = home && !text ? "round send press idle" : "go press";
   label.className = home && !text ? "sr" : "";
   label.textContent = home ? nextStep(todo) : t("resume", { n: todo });
-  $("btnCreate").disabled = !!busy || !n;
+  const chosen = chosenTracks().length, x = service().label;
+  $("btnCreate").disabled = !!busy || !(started() ? chosen : n);
   $("btnCreate").className = "go press" + (todo ? " second" : "");
-  $("btnCreate").replaceChildren(...started() ? [t("addLeft", { n })] : n ? [t("create"), el("span", { textContent: t("nTracks", { n }) })] : [t("create0")]);
-  $("openPlaylist").className = "go press" + (todo || n ? " second" : "");
-  $("openPlaylist").lastElementChild.textContent = t("openIn", { x: service().label });
+  $("btnCreate").replaceChildren(...!(started() ? chosen : n) ? [t("create0")] : started() ? [t("update", { x })] : [t("create"), el("span", { textContent: t("nTracks", { n }) })]);
+  $("openPlaylist").className = "go press" + (todo || update ? " second" : "");
+  $("openPlaylist").lastElementChild.textContent = t("openIn", { x });
   if (started()) $("openPlaylist").href = made.url;
-  const chosen = chosenTracks().length;
-  $("summary").textContent = chosen ? t("forX", { n: chosen, x: service().label }) : "";
+  // Sous le nom : ce que la playlist deviendra, puis où elle est
+  const changes = [gone && t("toDrop", { n: gone }), n && t("toAdd", { n }), renamed() && t("toRename")].filter(Boolean).join(", ");
+  $("summary").textContent = started() && (update || !todo) ? changes || t("inX", { n: made.done.length, x }) : chosen ? t("forX", { n: chosen, x }) : "";
+  $("summary").className = done && update ? "todo" : done && !todo ? "done" : "";
   const bar = Object.keys(shown).filter(id => shown[id]).join();
   if (lastBar && bar !== lastBar) { $("dock").classList.remove("beat"); void $("dock").offsetWidth; $("dock").classList.add("beat"); }
   lastBar = bar;
@@ -305,7 +308,8 @@ async function turn(name) {
 }
 
 // Envoie une requête à un service musical : attend et réessaie quand c'est sans risque, sinon traduit le refus.
-// Un ajout (« write ») n'est jamais renvoyé après une erreur du serveur : il est peut-être déjà fait.
+// Un ajout (« write ») n'est jamais renvoyé après une erreur du serveur : il est peut-être déjà fait. Un retrait ou un nouveau
+// nom, faits deux fois, ne changent rien de plus.
 async function call(name, write, send) {
   const { label, quota, busyCodes = [], refusals = {} } = SERVICES[name];
   for (let attempt = 0; ; attempt++) {
@@ -315,6 +319,7 @@ async function call(name, write, send) {
     if (res.ok) { lane.gap *= 0.95; return data; }
     const why = JSON.stringify(data.error || ""), message = httpError(res, reason);
     if (quota && /QUOTA_EXCEEDED|quotaExceeded|dailyLimit/i.test(why)) throw new ApiError(t(quota), 429);
+    if (/Host not allowed/.test(why)) throw new ApiError(t("proxyOld"), 403); // le serveur de l'app date d'avant ce geste
     const slow = res.status === 429 || /rateLimitExceeded/i.test(why) || busyCodes.includes(res.status);
     const after = res.headers.get("Retry-After"), wait = Number(after) || 2 ** attempt; // Spotify ne laisse pas toujours lire cet en-tête
     const tries = slow ? 4 : res.status >= 500 && !write ? 2 : 0;
@@ -339,10 +344,10 @@ async function call(name, write, send) {
   }
 }
 
-const api = (name, url, body) => call(name, !!body, async () => {
+const api = (name, url, body, method = body ? "POST" : "GET") => call(name, method === "POST", async () => {
   const headers = { Authorization: "Bearer " + await getToken(name) };
   if (body) headers["Content-Type"] = "application/json";
-  return request(url, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body) });
+  return request(url, { method, headers, body: body && JSON.stringify(body) });
 });
 
 const askQobuz = (path, params, post, token = settings.qToken, appId = settings.qAppId) => {
@@ -351,10 +356,13 @@ const askQobuz = (path, params, post, token = settings.qToken, appId = settings.
   if (post) headers["Content-Type"] = "application/x-www-form-urlencoded";
   return request(PROXY + "/?url=" + encodeURIComponent(target), { method: post ? "POST" : "GET", headers, body: post ? String(new URLSearchParams(params)) : undefined });
 };
-const qobuz = (path, params, post) => call("qobuz", post, () => askQobuz(path, params, post));
+const qobuz = (path, params, post) => call("qobuz", post, () => askQobuz(path, params, post)).catch(e => {
+  throw e.code === 404 && path.startsWith("/playlist/") ? new ApiError(t("plGone", { x: "Qobuz" }), 410) : e;
+});
 
 // ---------------------------------------------------------------- Services musicaux
 // Un titre : { id, title, artist }. ref() reconnaît un lien ou un ID et renvoie { kind, id }.
+// drop() retire des titres d'une playlist ; un titre qui n'y est déjà plus n'est pas une erreur.
 const SP = "https://api.spotify.com/v1", YT = "https://www.googleapis.com/youtube/v3";
 const names = list => (list || []).map(a => a.name).join(", ");
 const onSale = x => x.streamable !== false && x.displayable !== false; // Qobuz montre aussi des titres retirés
@@ -393,6 +401,8 @@ const SERVICES = {
     },
     batch: 100,
     add: (playlist, ids) => api("spotify", `${SP}/playlists/${playlist}/items`, { uris: ids.map(id => "spotify:track:" + id) }),
+    drop: (playlist, ids) => api("spotify", `${SP}/playlists/${playlist}/items`, { items: ids.map(id => ({ uri: "spotify:track:" + id })) }, "DELETE"),
+    rename: (playlist, name) => api("spotify", `${SP}/playlists/${playlist}`, { name }, "PUT"),
     trackUrl: id => "https://open.spotify.com/track/" + id
   },
 
@@ -414,6 +424,27 @@ const SERVICES = {
     },
     batch: 1,
     add: (playlist, ids) => api("ytmusic", YT + "/playlistItems?part=snippet", { snippet: { playlistId: playlist, resourceId: { kind: "youtube#video", videoId: ids[0] } } }),
+    // Un titre s'y retire par le numéro de sa place, que donne la playlist. Un seul par appel : la relire à chaque fois serait long
+    async drop(playlist, [id]) {
+      if (this.places.playlist !== playlist) this.places = { playlist, of: await this.readPlaces(playlist) };
+      const place = this.places.of.get(id);
+      if (place) await api("ytmusic", YT + "/playlistItems?id=" + encodeURIComponent(place), null, "DELETE").catch(e => { if (e.code !== 404) throw e; });
+    },
+    places: {},
+    async readPlaces(playlist) {
+      const of = new Map();
+      for (let pageToken = ""; pageToken !== undefined;) {
+        const r = await api("ytmusic", YT + "/playlistItems?" + new URLSearchParams({ part: "snippet", playlistId: playlist, maxResults: 50, pageToken }));
+        for (const x of r.items || []) of.set(x.snippet.resourceId.videoId, x.id);
+        pageToken = r.nextPageToken;
+      }
+      return of;
+    },
+    async rename(playlist, title) { // la description, absente de l'envoi, s'effacerait
+      const { items: [now] = [] } = await api("ytmusic", YT + "/playlists?" + new URLSearchParams({ part: "snippet", id: playlist }));
+      if (!now) throw new ApiError(t("plGone", { x: this.label }), 410);
+      await api("ytmusic", YT + "/playlists?part=snippet", { id: playlist, snippet: { title, description: now.snippet.description } }, "PUT");
+    },
     trackUrl: id => "https://music.youtube.com/watch?v=" + id
   },
 
@@ -445,6 +476,17 @@ const SERVICES = {
     // no_duplicate refuse tout le lot (409) si un seul titre y est déjà : seul, ce titre-là est donc bien en place
     add: (playlist, ids) => qobuz("/playlist/addTracks", { playlist_id: playlist, track_ids: ids.join(","), no_duplicate: "true" }, true)
       .catch(e => { if (e.code !== 409 || ids.length > 1) throw e; }),
+    // Un titre s'y retire par le numéro de sa place, que donne la playlist
+    async drop(playlist, ids) {
+      const places = [];
+      for (let offset = 0, total = 1; offset < total; offset += 500) {
+        const { tracks } = await qobuz("/playlist/get", { playlist_id: playlist, extra: "tracks", limit: 500, offset });
+        total = tracks.total;
+        places.push(...tracks.items.filter(x => ids.includes(String(x.id))).map(x => x.playlist_track_id));
+      }
+      if (places.length) await qobuz("/playlist/deleteTracks", { playlist_id: playlist, playlist_track_ids: places.join(",") }, true);
+    },
+    rename: (playlist, name) => qobuz("/playlist/update", { playlist_id: playlist, name }, true),
     remove: playlist => qobuz("/playlist/delete", { playlist_id: playlist }, true),
     trackUrl: id => "https://play.qobuz.com/track/" + id
   }
@@ -567,8 +609,51 @@ let saving = 0, cacheChanged = false;
 function saveRows() {
   clearTimeout(saving); saving = 0;
   if (!rows.length && !made) { disk.remove(WORK_KEY); return; }
-  const work = { at: Date.now(), platform: settings.platform, album: settings.albumMode, rows, made };
+  const work = { at: Date.now(), platform: settings.platform, album: settings.albumMode, rows, made, kept: rows.length ? [] : [...kept.values()] };
   if (!disk.write(WORK_KEY, work)) { disk.remove(CACHE_KEY); disk.write(WORK_KEY, work); } // plein : le travail passe avant le cache
+  if (started() && rows.length) keepPlaylist();
+}
+
+// « Mes playlists » : chaque playlist créée reste sur l'appareil, sans limite de temps, avec ses lignes et leurs choix. Elle se
+// rouvre telle quelle, et ses changements partent vers la même playlist.
+const KEPT_KEY = "m3u_pl_";
+const keptKey = () => KEPT_KEY + settings.platform + "_" + made.id;
+// Le cas courant, une ligne et son titre, tient en six valeurs : la place est comptée sur l'appareil
+const pack = r => {
+  const [o, more] = r.options, [x, second] = (o && o.tracks) || [];
+  return r.state !== "ok" || more || !x || second || o.album || r.note ? r : [r.input, r.on, x.id, x.title, x.artist, x.img];
+};
+const unpack = r => {
+  if (!Array.isArray(r)) return r;
+  const [input, on, id, title, artist, img] = r, track = { id, title, artist, img };
+  return { ...newRow(input), state: "ok", on, options: [{ ...track, label: artist ? artist + " - " + title : title, tracks: [track] }] };
+};
+function keepPlaylist() {
+  const cover = rows.map(r => r.on && r.options[r.pick] && r.options[r.pick].img).find(Boolean);
+  const { platform, albumMode, plName, autoName, aiLines } = settings;
+  const kept = { at: made.at, n: made.done.length, cover, open: changed(), platform, albumMode, plName, autoName, aiLines, made, rows: rows.map(pack) };
+  if (disk.write(keptKey(), kept)) return true;
+  disk.remove(CACHE_KEY);
+  return disk.write(keptKey(), kept);
+}
+function myPlaylists() {
+  let keys = [];
+  try { keys = Object.keys(localStorage).filter(k => k.startsWith(KEPT_KEY)); } catch { /* stockage bloqué */ }
+  return keys.map(key => ({ key, ...disk.read(key) })).filter(p => p.made && SERVICES[p.platform]).sort((a, b) => b.at - a.at);
+}
+function openKept(key) {
+  const { rows: lines, made: was, platform, albumMode, plName, autoName, aiLines } = disk.read(key) || {};
+  if (busy || !was || (!started() && $("tracks").value.trim() && !confirm(t("replaceConfirm")))) return;
+  if ($("mineDialog").open) $("mineDialog").close();
+  rows = lines.map(unpack);
+  made = was;
+  kept = new Map();
+  save({ platform, albumMode, plName, autoName, aiLines, aiSpares: [], isList: true, tracks: rows.map(r => r.input).join("\n") });
+  fillFields();
+  saveRows();
+  status("");
+  render();
+  go("list");
 }
 function saveWork() {
   saveRows();
@@ -582,6 +667,7 @@ function restoreWork() {
   if (!work || work.platform !== settings.platform || work.album !== settings.albumMode) return;
   if (work.rows.length && work.rows.map(r => r.input).join("\n") !== splitList(settings.tracks).join("\n")) return;
   rows = work.rows;
+  kept = new Map((work.kept || []).map(r => [r.input, r])); // la liste était en train de changer
   made = work.made && { name: playlistName(), lines: rows.map(r => r.input), sent: [], ...work.made }; // écrit par une version précédente
 }
 
@@ -732,7 +818,14 @@ const pickedTracks = row => (row.on && row.options[row.pick] && row.options[row.
 const chosenTracks = () => [...new Map(rows.flatMap(pickedTracks).map(x => [x.id, x])).values()];
 const inPlaylist = x => !!made && made.done.includes(x.id);
 const leftTracks = () => chosenTracks().filter(x => !inPlaylist(x) && !(made && made.refused.includes(x.id)));
-const unfinished = () => started() && (rows.length ? leftTracks().length > 0 : made.open);
+// Ce que la personne a changé depuis l'envoi : des titres éteints ou ôtés de la liste, un autre nom
+const droppedTracks = () => {
+  if (!started() || !rows.length || unsearched()) return []; // un titre pas encore cherché n'est pas un titre ôté
+  const wanted = new Set(chosenTracks().map(x => x.id));
+  return made.done.filter(id => !wanted.has(id));
+};
+const renamed = () => started() && made.name !== playlistName();
+const changed = () => started() && (leftTracks().length > 0 || droppedTracks().length > 0 || renamed());
 // Une playlist à compléter survit aux retouches de la liste : la moitié de ses lignes y restent, ou, sous le même nom, la
 // moitié de la liste en vient. Encore vide, elle sert à toute liste du même nom.
 function sameList() {
@@ -755,12 +848,10 @@ function replaceRow(row, other, ai) {
   saveSoon();
 }
 
-// Oublie les résultats. keep : la liste a seulement changé, les lignes identiques resservent. more : l'IA l'a prolongée, et la
-// playlist déjà créée se complète, même terminée
-function resetResults(keep, more) {
+// Oublie les résultats. keep : la liste a seulement changé, les lignes identiques resservent, et la playlist créée la suivra
+function resetResults(keep) {
   kept = keep ? new Map([...kept, ...rows.filter(r => r.state !== "todo").map(r => [r.input, r])]) : new Map();
-  if (!keep || (!more && rows.length && chosenTracks().every(inPlaylist))) made = null; // un titre refusé peut encore être corrigé
-  else if (made && rows.length) made.open = more || unfinished();
+  if (!keep) made = null;
   rows = [];
   saveWork();
   renderResults();
@@ -819,6 +910,31 @@ function renderResults() {
   renderBar();
 }
 
+// L'accueil montre les trois dernières playlists, le panneau les montre toutes
+function renderMine() {
+  const all = myPlaylists();
+  const line = p => {
+    const x = labelOf(p.platform), when = new Date(p.at).toLocaleDateString(settings.lang, { day: "numeric", month: "short" });
+    const facts = [x, t("nTracks", { n: p.n }), when, p.open && t("toUpdate")].filter(Boolean).join(", ");
+    const open = el("button", { type: "button", className: "kept", onclick: () => openKept(p.key) },
+      p.cover ? picture(p.cover, () => {}, { loading: "lazy" }) : drawn(SLEEVES[p.made.name.length % SLEEVES.length]), el("span", {}, el("b", { textContent: p.plName || p.made.name }), el("small", { textContent: facts })));
+    return { p, x, open };
+  };
+  $("mineList").replaceChildren(...all.slice(0, 3).map(p => el("li", {}, line(p).open)));
+  $("mineAll").replaceChildren(...all.map(line).map(({ p, x, open }) => {
+    const forget = el("button", { type: "button", className: "round press forget", ariaLabel: t("forget"), title: t("forget"), onclick: () => {
+      if (!confirm(t("forgetAsk", { x }))) return;
+      if (started() && p.key === keptKey()) setList([]);
+      disk.remove(p.key);
+      renderMine();
+      if (!all[1]) $("mineDialog").close();
+    } });
+    forget.innerHTML = '<svg><use href="#i-x"/></svg>';
+    return el("li", {}, open, forget);
+  }));
+  $("btnMine").hidden = !all.length;
+}
+
 const pill = (textContent, onclick, more) => el("button", { type: "button", className: "pill press", textContent, onclick, ...more });
 
 // Pendant la recherche, un titre trouvé vient se poser à sa place, sans redessiner les autres
@@ -839,7 +955,6 @@ const ownTone = s => `hsl(${[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) %
 // shown : les pochettes déjà chargées, par adresse. Reprises telles quelles, elles ne clignotent pas quand la liste se redessine
 function renderRow(row, shown = new Map()) {
   const option = row.state !== "none" && row.options[row.pick], tracks = (option && option.tracks) || [], n = rows.indexOf(row) + 1;
-  const added = row.on && tracks.some(inPlaylist); // déjà dans la playlist : la ligne ne change plus
   const refused = tracks.filter(x => made && made.refused.includes(x.id)), asked = cleanLine(row.input), cut = asked.indexOf(" - ");
   const face = !option ? cut > 0 && !isLink(asked) ? { artist: asked.slice(0, cut), title: asked.slice(cut + 3) } : { title: row.input } : option.title ? option : { title: option.label };
   const item = el("li", { className: [row.state === "check" ? "check-row" : row.state, refused.length ? "refused" : "", row.on || !option ? "" : "off"].join(" ").trim() });
@@ -851,11 +966,11 @@ function renderRow(row, shown = new Map()) {
   if (row.state === "check") tag(t("asked", { x: row.input }));
   if (row.note) tag(Array.isArray(row.note) ? t(...row.note) : row.note);
   if (refused.length) tag(t("refused", { x: service().label }) + (tracks.length > 1 ? " : " + refused.map(x => x.title).join(", ") : ""));
-  if (row.state === "check" && row.options.length > 1 && !added) {
+  if (row.state === "check" && row.options.length > 1) {
     const choices = row.options.map((o, i) => el("option", { value: i, textContent: o.label, selected: i === row.pick }));
     text.append(el("select", { className: "field", ariaLabel: t("gCheck"), onchange: e => changePick(row, Number(e.target.value)) }, ...choices));
   }
-  if ((row.state !== "ok" || refused.length) && !added) {
+  if (row.state !== "ok" || refused.length) {
     const links = el("div", { className: "links" });
     if (tracks.length) links.append(el("a", { className: "pill press", href: service().trackUrl(tracks[0].id), target: "_blank", rel: "noopener", textContent: t("listen") }));
     links.append(pill(t("fix"), () => editRow(row, text, links)));
@@ -869,7 +984,7 @@ function renderRow(row, shown = new Map()) {
   item.append(again || (url ? picture(url, color, { loading: "lazy", decoding: "auto" }) : el("span", { className: "blank" })), text);
   if (option) {
     const onchange = e => { row.on = e.target.checked; item.classList.toggle("off", !row.on); saveWork(); renderCover(); renderBar(); };
-    item.append(el("input", { type: "checkbox", role: "switch", className: "switch", ariaLabel: t("include") + " " + option.label, checked: row.on, locked: added, disabled: added || !!busy, onchange }));
+    item.append(el("input", { type: "checkbox", role: "switch", className: "switch", ariaLabel: t("include") + " " + option.label, checked: row.on, disabled: !!busy, onchange }));
   }
   return item;
 }
@@ -907,18 +1022,18 @@ async function changePick(row, index) {
   renderResults();
 }
 
-// Crée la playlist, ou ajoute à celle qui existe déjà les titres qui lui manquent
+// Crée la playlist, ou met celle qui existe déjà d'accord avec la liste : titres ôtés, titres neufs, nom
 async function createPlaylist() {
-  const s = service();
-  if (busy || !leftTracks().length) return;
+  const s = service(), blank = !started() || !made.done.length;
+  if (busy || !(leftTracks().length || (chosenTracks().length && (droppedTracks().length || renamed())))) return;
   if (!isConnected(settings.platform)) { saveWork(); connect(settings.platform, "check"); return; } // au retour, la playlist est là
   // Un envoi resté sans réponse : seule la personne peut voir s'il est arrivé. Qobuz, lui, refuse les doublons.
   if (made && made.sent.length && !s.noDoubles && confirm(t("sentConfirm", { x: s.label, n: made.sent.length }))) made.done.push(...made.sent);
   if (made) made.sent = [];
-  const todo = leftTracks();
+  const todo = leftTracks(), left = () => droppedTracks().length + leftTracks().length, work = left();
   setBusy("create");
   const added = () => chosenTracks().filter(inPlaylist).length;
-  const tell = () => { const n = added(), total = chosenTracks().length; status(t("creating", { n, total })); progress(n, total); };
+  const tell = () => { const [n, total] = blank ? [added(), chosenTracks().length] : [work - left(), work]; status(t(blank ? "creating" : "updating", { n, total })); progress(n, total); };
   tell();
   const doubtful = made && !started() ? made.refused : []; // refusés quand le service refusait tout
   let failure = null, refusals = 0;
@@ -944,11 +1059,26 @@ async function createPlaylist() {
     tell();
   };
   const addAll = async list => { for (let i = 0; i < list.length; i += s.batch) await add(list.slice(i, i + s.batch)); };
+  // D'abord : une coupure laisse alors une playlist trop courte, jamais des titres en trop
+  const dropAll = async () => {
+    for (let gone = droppedTracks(); gone.length; gone = droppedTracks()) {
+      if (stopAsked) throw new Stopped();
+      const part = gone.slice(0, s.batch);
+      await s.drop(made.id, part);
+      made.done = made.done.filter(id => !part.includes(id));
+      saveRows();
+      tell();
+    }
+  };
+  const allowed = e => { if (e.code !== 403) throw e; failure = e; }; // ce geste-là n'est pas permis : les autres se font quand même
   try {
-    if (!started()) made = { ...await s.create(playlistName()), name: playlistName(), done: [], refused: made ? made.refused : [], sent: [] };
+    if (!started()) made = { ...await s.create(playlistName()), name: playlistName(), done: [], refused: made ? made.refused : [], sent: [], at: Date.now() };
+    if (!settings.plName.trim()) setName(made.name); // le nom donné d'office changerait avec la langue
     made.lines = rows.map(r => r.input);
     saveRows();
+    await dropAll().catch(allowed);
     await addAll(todo);
+    if (renamed()) await s.rename(made.id, playlistName()).then(() => { made.name = playlistName(); }, allowed);
     if (doubtful.length && made.done.length) { // il en accepte d'autres : ceux-là ont droit à un second essai
       made.refused = made.refused.filter(id => !doubtful.includes(id));
       refusals = 0;
@@ -956,21 +1086,24 @@ async function createPlaylist() {
       catch (e) { if (!e.refused) throw e; made.refused.push(...leftTracks().map(x => x.id)); } // encore dix de suite : c'est bien eux
     }
   } catch (e) { failure = e; }
-  const stopped = failure instanceof Stopped, refusedAll = started() && !made.done.length && (!failure || failure.refused);
-  if (failure && failure.code === 410) made = null; // supprimée entre-temps
+  const stopped = failure instanceof Stopped, refusedAll = started() && blank && !made.done.length && (!failure || failure.refused);
+  if (failure && failure.code === 410) { disk.remove(keptKey()); made = null; } // supprimée entre-temps
   // Ne pas laisser une playlist vide dans le compte ; s'il reste des titres à essayer, ceux qui sont refusés restent connus
-  else if (refusedAll && s.remove) await s.remove(made.id).then(() => { made = leftTracks().length ? { ...made, id: "" } : null; }, () => {});
+  else if (refusedAll && s.remove) await s.remove(made.id).then(() => { disk.remove(keptKey()); made = leftTracks().length ? { ...made, id: "" } : null; }, () => {});
+  else if (made) made.at = Date.now();
   saveRows();
   setBusy("");
   renderResults();
+  renderMine();
   relink(failure);
   const lines = [], why = failure && !stopped ? failure.message : "";
   if (!started()) { status([refusedAll && t("noneAdded", { x: s.label }), why].filter(Boolean).join("\n"), "bad"); return; }
   const lost = chosenTracks().filter(x => made.refused.includes(x.id)), n = added(), total = chosenTracks().length;
-  lines.push(t("created", { n, total }));
+  lines.push(t(blank ? "created" : "updated", { n, total }));
   if (lost.length) lines.push(t("refused", { x: s.label }) + " : " + lost.slice(0, 5).map(fullName).join(", ") + (lost.length > 5 ? "…" : ""));
   if (made.sent.length) lines.push(t("unsure", { x: s.label, n: made.sent.length }));
   else if (why) lines.push(why);
+  if (!disk.read(keptKey())) lines.push(t("mineFull"));
   status(lines.join("\n"), lines.length > 1 || n < total ? "bad" : "calm");
 }
 
@@ -1029,7 +1162,7 @@ const ownName = () => settings.plName.trim() && settings.plName !== settings.aut
 function setList(list, aiLines = {}, aiSpares = [], keep = false) {
   $("tracks").value = list.join("\n");
   save({ tracks: $("tracks").value, aiLines, aiSpares, isList: true });
-  resetResults(keep, keep);
+  resetResults(keep);
   if (!list.length && !ownName()) setName("");
   renderCount();
 }
@@ -1046,7 +1179,11 @@ function asks() {
 function renderCount() {
   const any = !!$("tracks").value.trim(), ask = asks(), src = settings.aiSource;
   $("tracks").classList.toggle("lines", any && !ask);
-  $("tries").hidden = any;
+  $("mine").hidden = !$("mineList").children.length;
+  $("mine").classList.toggle("small", any); // sous un texte, il n'en reste que le bouton
+  $("btnMineAll").hidden = !any && $("mineAll").children.length < 4;
+  $("btnMineAll").textContent = any ? t("mine") : t("seeAll", { n: $("mineAll").children.length });
+  $("tries").hidden = any || !$("mine").hidden;
   // Sous une demande, ce qui est réglé se lit et se touche ; sous une liste, l'IA ne fait qu'ajouter
   $("btnCount").hidden = !ask;
   $("btnCount").firstElementChild.textContent = t(albumsWanted() ? "nAlbums" : "nTracks", { n: aiCount() });
@@ -1567,7 +1704,15 @@ function render() {
   $("plName").placeholder = t("plDefault");
   renderAccount();
   renderResults();
+  renderMine();
   renderCount();
+}
+
+// Remet dans la page ce que les réglages gardent
+function fillFields() {
+  $("plName").value = settings.plName;
+  $("tracks").value = settings.tracks;
+  $("albumMode").checked = settings.albumMode;
 }
 
 // ---------------------------------------------------------------- Relier un service sans bouton de connexion
@@ -1644,7 +1789,7 @@ async function takeQobuz(token, appId = DEFAULTS.qAppId) {
   disk.remove(PENDING_KEY);
   save({ qToken: token, qAppId: appId });
   $("linkDialog").close();
-  if (settings.platform !== "qobuz" && !rows.length && !busy && !unfinished()) { save({ platform: "qobuz" }); resetResults(); }
+  if (settings.platform !== "qobuz" && !rows.length && !busy && !started()) { save({ platform: "qobuz" }); resetResults(); }
   render();
   linked("qobuz", pending.name === "qobuz" && pending.next);
 }
@@ -1688,8 +1833,7 @@ function wipe() {
   Object.assign(settings, DEFAULTS, { lang, aiModels: {}, aiEfforts: {} });
   delete modelLists.claude;
   searchCache.clear(); openedAlbums.clear(); cacheChanged = false;
-  $("plName").value = $("tracks").value = "";
-  $("albumMode").checked = false;
+  fillFields();
   resetResults();
   $("settingsDialog").close();
   go("home");
@@ -1704,16 +1848,14 @@ function start() {
     settings.lang = I18N[wanted] ? wanted : "FR";
   }
   if (!SERVICES[settings.platform]) settings.platform = "spotify";
-  $("plName").value = settings.plName;
-  $("tracks").value = settings.tracks;
-  $("albumMode").checked = settings.albumMode;
+  fillFields();
 
   const on = (id, event, fn) => $(id).addEventListener(event, fn);
   // Un bouton touché ne ferme pas le clavier : la page se remettrait en place, et le bouton partirait de sous le doigt
   addEventListener("mousedown", e => { if (document.activeElement === $("tracks") && e.target.closest("button")) e.preventDefault(); });
   on("lang", "change", e => { save({ lang: e.target.value }); status(""); render(); });
   document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => {
-    if (tab.dataset.p === settings.platform || (unfinished() && !confirm(t("forgetConfirm")))) return;
+    if (tab.dataset.p === settings.platform) return; // une playlist déjà créée reste dans « Mes playlists »
     save({ platform: tab.dataset.p }); resetResults(); status(""); render();
   }));
   on("btnAccount", "click", () => connect(settings.platform));
@@ -1726,8 +1868,8 @@ function start() {
     $("settingsDialog").close(); // « close » redessine tout : l'interrupteur s'allumera une fois le compte relié
     connect(name);
   }));
-  on("plName", "input", e => save({ plName: e.target.value }));
-  on("plName", "change", () => { if (made && rows.length && !sameList()) { made = null; saveRows(); renderResults(); } }); // une autre liste sous un autre nom : une autre playlist
+  on("plName", "input", e => { save({ plName: e.target.value }); renderBar(); });
+  on("plName", "change", () => { if (made && rows.length && !sameList()) { made = null; renderResults(); } saveRows(); }); // une autre liste sous un autre nom : une autre playlist
   on("plName", "keydown", e => { if (e.key === "Enter") e.target.blur(); });
   on("tracks", "input", e => {
     save({ tracks: e.target.value, isList: false });
@@ -1744,7 +1886,6 @@ function start() {
   });
   on("btnEdit", "click", () => { status(""); go("home"); });
   on("albumMode", "change", e => {
-    if (unfinished() && !confirm(t("forgetConfirm"))) { e.target.checked = settings.albumMode; return; }
     save({ albumMode: e.target.checked }); resetResults(); status(""); go("home"); render();
   });
   on("btnFile", "click", () => $("file").click());
@@ -1753,18 +1894,16 @@ function start() {
   const dropped = e => { const file = e.dataTransfer.types.includes("Files"); if (file) e.preventDefault(); return file; };
   addEventListener("dragover", dropped);
   addEventListener("drop", e => { if (dropped(e) && !busy) openFile(e.dataTransfer.files[0]); });
-  on("btnClear", "click", () => { if (asks() || confirm(t("clearConfirm"))) { setList([]); status(""); scrollTo(0, 0); $("tracks").focus(); } });
+  on("btnClear", "click", () => { if (asks() || started() || confirm(t("clearConfirm"))) { setList([]); status(""); scrollTo(0, 0); $("tracks").focus(); } });
   on("btnCheck", "click", () => { if (onHome()) send(); else checkTracks(); });
   on("btnStop", "click", () => { // « Arrêter » prend la place du bouton touché : un double appui n'arrête rien
     if (Date.now() - busySince < 600) return;
     if (aiAbort) aiAbort.abort(); else stopAsked = true;
   });
-  on("btnNew", "click", () => {
-    if ((toSearch() || leftTracks().length) && !confirm(t("leaveConfirm"))) return;
-    setName(""); setList([]); status(""); go("home");
-  });
+  on("btnNew", "click", () => { setName(""); setList([]); status(""); go("home"); });
+  for (const id of ["btnMine", "btnMineAll"]) on(id, "click", () => { renderMine(); openPanel("mineDialog"); });
   on("btnCreate", "click", createPlaylist);
-  for (const id of ["btnExport", "btnExportList"]) on(id, "click", exportFile);
+  on("btnExportList", "click", exportFile);
 
   for (const id of ["btnCount", "btnAi"]) on(id, "click", () => openAi());
   on("aiPrompt", "input", e => { save({ aiPrompt: e.target.value }); aiStatus(""); renderCost(); });
