@@ -30,10 +30,11 @@ const disk = {
 
 const SETTINGS_KEY = "m3u_settings";
 const DEFAULTS = {
-  lang: "", platform: "spotify", plName: "", autoName: "", tracks: "", isList: false, albumMode: false,
-  spClientId: "", ytClientId: "", qToken: "", qAppId: "798273057",
+  lang: "", platform: "spotify", tracks: "", textAlbums: false, // le texte de l'accueil, et son mode album
+  current: "", kin: "", plName: "", albumMode: false, // la playlist à l'écran : sa clé dans « Mes playlists », ses jumelles, son nom
+  spClientId: "", ytClientId: "", qToken: "", qAppId: "798273057", dzReady: false, // le favori de Deezer a déjà servi ici
   aiPrompt: "", aiCount: 30, aiSource: "free", claudeKey: "", aiModels: {}, aiEfforts: {},
-  aiLines: {}, aiSpares: [] // lignes de la liste venues d'une IA, { la ligne : telle que l'IA l'a écrite }, et ses titres de réserve ; false : venue de Spotify
+  aiLines: {}, aiSpares: [] // ses lignes venues d'une IA, { la ligne : telle que l'IA l'a écrite }, et leurs titres de réserve ; false : venue de Spotify
 };
 const settings = Object.assign({}, DEFAULTS, disk.read(SETTINGS_KEY) || importOldSettings());
 const save = changes => { Object.assign(settings, changes); disk.write(SETTINGS_KEY, settings); };
@@ -41,7 +42,7 @@ const save = changes => { Object.assign(settings, changes); disk.write(SETTINGS_
 // Reprend la clé Qobuz et les autres réglages de l'ancienne version, une seule fois
 function importOldSettings() {
   const old = {};
-  for (const key of ["plName", "aiPrompt", "aiCount", "qToken", "qAppId", "spClientId", "ytClientId"]) {
+  for (const key of ["aiPrompt", "aiCount", "qToken", "qAppId", "spClientId", "ytClientId"]) {
     try { const v = localStorage.getItem("m3u_" + key); if (v) old[key] = v; } catch { /* stockage bloqué */ }
   }
   return old;
@@ -67,9 +68,10 @@ function progress(done, total) {
   if (total) { $("progress").max = total; $("progress").value = done; }
 }
 
-// Deux écrans : « home », le champ ; « list », la playlist. La pochette glisse de l'un à l'autre.
+// Deux écrans : « home », où l'on écrit, colle ou importe ; « list », la playlist. La pochette glisse de l'un à l'autre.
 const onHome = () => document.body.dataset.screen === "home";
-function go(screen) {
+const screenNow = () => rows.length || busy === "ai" ? "list" : "home";
+function go(screen = screenNow()) {
   if (document.body.dataset.screen !== screen) glide($("cover"), () => { document.body.dataset.screen = screen; scrollTo(0, 0); });
   renderCount();
   trail();
@@ -87,7 +89,7 @@ addEventListener("popstate", () => {
   const open = document.querySelector("dialog[open]");
   if (leaving || onHome()) leaving = false;
   else if (open) open.close();
-  else if (!busy) { status(""); go("home"); }
+  else if (!busy) leave();
   trail();
 });
 
@@ -107,16 +109,18 @@ function setBusy(what) {
 // La capsule du bas ne montre que l'étape suivante. « Continuer » passe avant « Créer », qui passe avant « Ouvrir »
 let lastBar = "";
 function renderBar() {
-  const home = onHome(), idle = !busy || busy === "other", writing = home && idle, done = !home && !busy && started(), todo = toSearch(), picked = chosenTracks(), n = leftTracks(picked).length, gone = droppedTracks(picked).length, update = n > 0 || gone > 0 || renamed(), text = $("tracks").value.trim();
+  const home = onHome(), idle = !busy || busy === "other", text = $("tracks").value.trim(), writing = home && idle && !!text, done = !busy && started(), todo = toSearch(), picked = chosenTracks(), n = leftTracks(picked).length, gone = droppedTracks(picked).length, update = n > 0 || gone > 0 || renamed();
   const shown = {
-    btnStop: !idle, btnFile: writing && !text, btnClear: writing && !!text, wish: writing && !!text,
-    btnCheck: idle && (home ? !!text : todo > 0), btnCreate: !home && idle && rows.length > 0 && (update || (!made && !todo)),
+    btnStop: !idle, btnFile: home && idle && !text, btnClear: writing,
+    btnCheck: idle && (home ? !!text : todo > 0), btnCreate: idle && rows.length > unsearched() && (update || (!made && !todo)),
     openPlaylist: done && !(todo && update), btnNew: done && !update
   };
   for (const id in shown) $(id).hidden = !shown[id];
-  $("btnCheck").className = "go press" + (home && !isConnected(settings.platform) ? " second" : ""); // la connexion passe avant
-  $("btnCheck").textContent = home ? nextStep(todo) : t("resume", { n: todo });
-  const chosen = picked.length, x = service().label, some = chosen > 0 && update;
+  $("wish").hidden = !writing;
+  $("btnExport").hidden = !rows.length;
+  const chosen = picked.length, x = service().label, some = chosen > 0 && update, linked = isConnected(settings.platform);
+  $("btnCheck").className = "go press" + (home && !linked ? " second" : ""); // la connexion passe avant
+  $("btnCheck").textContent = home ? nextStep() : !linked ? t("connect", { x }) : unsearched() < rows.length ? t("resume", { n: todo }) : toCheck(todo);
   $("btnCreate").disabled = !!busy || !some;
   $("btnCreate").className = "go press" + (todo ? " second" : "");
   $("btnCreate").replaceChildren(...!some ? [t("create0")] : started() ? [t("update", { x })] : [t("create"), el("span", { textContent: t("nTracks", { n }) })]);
@@ -124,10 +128,10 @@ function renderBar() {
   $("openPlaylist").lastElementChild.textContent = t("openIn", { x });
   if (started()) $("openPlaylist").href = made.url;
   // Sous le nom : ce que la playlist deviendra, puis où elle est
-  const changes = [gone && t("toDrop", { n: gone }), n && t("toAdd", { n }), renamed() && t("toRename")].filter(Boolean).join(", ");
+  const changes = [gone && t("toDrop", { n: gone }), n && t("toAdd", { n }), renamed() && t("toRename")].filter(Boolean).join(", "), all = rows.length ? counted(rows.length) : "";
   const doubt = inState("check"), missing = inState("none");
   const plan = [chosen && t("forX", { n: chosen, x }), doubt && t("doubt", { n: doubt }), missing && t("missing", { n: missing })].filter(Boolean).join(", ");
-  $("summary").textContent = started() && (update || !todo) ? changes || t("inX", { n: made.done.length, x }) : plan;
+  $("summary").textContent = !linked && todo ? t("linkFirst", { x, n: all }) : started() && (update || !todo) ? changes || t("inX", { n: made.done.length, x }) : plan || all;
   $("summary").className = done && update ? "todo" : done && !todo ? "done" : "";
   const bar = Object.keys(shown).filter(id => shown[id]).join();
   if (lastBar && bar !== lastBar) { $("dock").classList.remove("beat"); void $("dock").offsetWidth; $("dock").classList.add("beat"); }
@@ -135,12 +139,12 @@ function renderBar() {
 }
 
 // Le bouton de l'accueil dit ce qu'il va faire
-function nextStep(todo) {
-  const n = $("tracks").value.split(/\r?\n/).filter(l => l.trim()).length, albums = albumsWanted();
-  if (asks()) return settings.aiSource === "plan" ? t("askMine") : t(albums ? "generateAlbums" : "generateN", { n: aiCount() });
-  if (rows.length) return todo ? t("resume", { n: todo }) : t("seeList"); // la liste n'a pas changé
-  return n ? t(albums ? "checkAlbums" : "checkN", { n }) : t("check");
+function nextStep() {
+  if (!asks()) return toCheck(splitList($("tracks").value).length);
+  return settings.aiSource === "plan" ? t("askMine") : t(albumsWanted() ? "generateAlbums" : "generateN", { n: aiCount() });
 }
+const toCheck = n => t(albumsWanted() ? "checkAlbums" : "checkN", { n });
+const counted = n => t(albumsWanted() ? "nAlbums" : "nTracks", { n });
 
 // code : le statut HTTP, 0 sans réponse. refused : le service refuse ce titre-là, les autres peuvent passer ;
 // toute autre erreur arrête la recherche ou l'ajout, qui reprendra plus tard.
@@ -198,6 +202,8 @@ const LOGIN = {
   },
   // Une clé collée par la personne : key est le réglage, et le champ, où elle vit
   qobuz: { key: "qToken", note: "qobuzOnce" },
+  // Relié tant que son onglet est ouvert : rien à garder
+  deezer: { live: () => !!bridge && !bridge.page.closed, end: leaveDeezer, get note() { return settings.dzReady ? "deezerAgain" : "deezerNote"; }, go: () => settings.dzReady && openDeezer() },
   claude: { key: "claudeKey" }
 };
 const labelOf = name => SERVICES[name] ? SERVICES[name].label : LOGIN[name].site;
@@ -207,6 +213,7 @@ const authKey = name => "m3u_auth_" + name;
 const pageUrl = () => location.origin + location.pathname.replace(/index\.html$/, "");
 
 function isConnected(name) {
+  if (LOGIN[name].live) return LOGIN[name].live();
   if (LOGIN[name].key) return !!settings[LOGIN[name].key];
   const auth = disk.read(authKey(name));
   return !!auth && (!!auth.refresh || !auth.exp || auth.exp > Date.now());
@@ -226,7 +233,7 @@ async function sha256url(text) {
   return btoa(String.fromCharCode(...new Uint8Array(hash))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-// next : ce que l'app reprend toute seule au retour (« check », « ai » ou « append »)
+// next : ce que l'app reprend toute seule au retour, « check » ou « ai »
 async function login(name, next = "") {
   const conf = LOGIN[name], state = randomString(32), verifier = randomString(64);
   disk.write(PENDING_KEY, { name, state, verifier, clientId: conf.clientId && conf.clientId(), next, at: Date.now() });
@@ -236,13 +243,17 @@ async function login(name, next = "") {
 }
 
 function logout(name) {
-  const { key } = LOGIN[name];
-  if (key) { save({ [key]: "" }); disk.remove("m3u_" + key); } else disk.remove(authKey(name)); // et la copie laissée par l'ancienne version
+  const { key, end } = LOGIN[name];
+  if (end) end(); else if (key) { save({ [key]: "" }); disk.remove("m3u_" + key); } else disk.remove(authKey(name)); // et la copie laissée par l'ancienne version
   renderAccount();
 }
 
 // Ouvre la page du service, ou montre comment le relier
-const connect = (name, next) => { if (oneTap(name)) login(name, next); else openLink(name, "", next); };
+const connect = (name, next) => {
+  if (oneTap(name)) { login(name, next); return; }
+  openLink(name, "", next);
+  if (LOGIN[name].go) LOGIN[name].go(); // le favori est posé : il ne reste qu'à le cliquer là-bas
+};
 
 async function spotifyToken(clientId, params, oldRefresh) {
   const res = await request("https://accounts.spotify.com/api/token", {
@@ -258,11 +269,13 @@ async function spotifyToken(clientId, params, oldRefresh) {
 }
 
 // Un compte vient d'être relié : l'app le dit, et ce qui attendait la connexion repart
+// Relié par un onglet : le fermer coupe tout
+const linkedTo = name => t(LOGIN[name].live ? "connectedTab" : "connected", { x: labelOf(name) });
 async function linked(name, next) {
-  status(t("connected", { x: labelOf(name) }), onHome() && name === settings.platform ? "calm" : ""); // l'accueil le montre déjà
+  status(linkedTo(name), onHome() && name === settings.platform ? "calm" : ""); // l'accueil le montre déjà
   renderAccount();
-  if (next === "ai" || next === "append") openAi(next === "append");
-  if (next === "check" && settings.platform === name && settings.tracks.trim()) await checkTracks();
+  if (next === "ai") openAi();
+  if (next === "check" && settings.platform === name && (rows.length || $("tracks").value.trim() && !asks())) await checkTracks(); // la playlist qui l'attendait a pu être quittée
 }
 
 async function finishLogin() {
@@ -373,6 +386,33 @@ const askQobuz = (path, params, post, token = settings.qToken, appId = settings.
 };
 const qobuz = (path, params, post) => call("qobuz", post, () => askQobuz(path, params, post));
 
+// ---------------------------------------------------------------- Le pont vers Deezer
+// Deezer n'accepte plus aucune app. Un favori, cliqué sur son site, relaie donc les demandes d'ici : elles partent de la page de
+// Deezer, avec la session de la personne, qui n'en sort jamais. Le pont tient tant que cet onglet reste ouvert.
+const DEEZER = "https://www.deezer.com";
+let bridge = null; // l'onglet de Deezer, et les demandes qui attendent sa réponse : { page, waiting: Map(numéro → { done, fail }), watch }
+let lastAsk = 0;
+const DEEZER_REFUSALS = { NEED_USER_AUTH_REQUIRED: 401, PERMISSION_ERROR: 410, ERROR_PERMS: 410, ERROR_DATA_EXISTS: 409, QUOTA_ERROR: 403 }; // tous arrivent en HTTP 200
+
+// Rend ce que rendrait « fetch » : les attentes, les essais et les refus sont alors ceux des autres services
+async function askDeezer(method, params, write) {
+  if (!isConnected("deezer")) throw new ApiError(t("needLogin", { x: "Deezer" }), 401);
+  const n = ++lastAsk, { page, waiting } = bridge;
+  const late = setTimeout(loseDeezer, 30000);
+  const { s, b } = await new Promise((done, fail) => {
+    waiting.set(n, { done, fail });
+    page.postMessage({ n, m: method, p: params }, DEEZER);
+  }).catch(() => { throw new ApiError(t("deezerGone"), write ? 0 : 401); }) // 0 : peut-être fait
+    .finally(() => { clearTimeout(late); waiting.delete(n); });
+  if (!s) throw new ApiError(t("network"), 0);
+  const [name, text] = Object.entries((b && b.error) || {})[0] || [];
+  if (!name) return new Response(JSON.stringify({ results: b && b.results }), { status: s });
+  const signedOut = name === "PERMISSION_ERROR" && /^0 /.test(text); // « 0 is not allowed… » : personne n'est connecté
+  return new Response(JSON.stringify({ error: { message: name + " " + text } }), { status: signedOut ? 401 : DEEZER_REFUSALS[name] || 400 });
+}
+const deezer = async (method, params, write) => (await call("deezer", write, () => askDeezer(method, params, write))).results;
+const deezerPlaylist = (id, nb = 1) => deezer("deezer.pagePlaylist", { playlist_id: id, lang: "fr", nb, start: 0, tab: 0, header: true });
+
 // ---------------------------------------------------------------- Services musicaux
 // Un titre : { id, title, artist }. ref() reconnaît un lien ou un ID et renvoie { kind, id }.
 // drop() retire des titres d'une playlist ; un titre qui n'y est déjà plus n'est pas une erreur.
@@ -384,7 +424,13 @@ const unescapeHtml = s => new DOMParser().parseFromString(s, "text/html").docume
 // Chaque résultat porte l'adresse de sa pochette, « img », de 200 points de large ou plus quand le service en a une
 const spotifyArt = images => { const by = (images || []).slice().sort((a, b) => a.width - b.width); return by.length ? { img: (by.find(x => x.width >= 200) || by[by.length - 1]).url } : {}; };
 const qobuzArt = (x = {}) => { const { small, large } = x.image || {}; return small || large ? { img: small || large } : {}; };
+const deezerArt = x => x.ALB_PICTURE ? { img: `https://cdn-images.dzcdn.net/images/cover/${x.ALB_PICTURE}/250x250-000000-80-0-0.jpg` } : {};
+const deezerTrack = x => ({ id: String(x.SNG_ID), title: (x.SNG_TITLE + " " + (x.VERSION || "")).trim(), artist: (x.ARTISTS || []).map(a => a.ART_NAME).join(", ") || x.ART_NAME, ...deezerArt(x) });
 const youtubeArt = (x = {}) => x.default ? { img: (x.medium || x.default).url } : {};
+
+const artistField = artist => `artist:"${artist.replace(/"/g, "")}"`; // chercher dans le seul nom de l'artiste, chez Spotify et Deezer
+// link : ce qu'un lien du service a donné ; number : la forme d'un numéro écrit seul
+const refOf = (link, s, number) => link ? { kind: link[1].toLowerCase(), id: link[2] } : number.test(s) ? { kind: "track", id: s } : null;
 
 const SERVICES = {
   spotify: {
@@ -400,7 +446,7 @@ const SERVICES = {
       const r = await api("spotify", SP + "/search?" + new URLSearchParams({ type: album ? "album" : "track", limit: 10, q: query.slice(0, 250) }));
       return ((r[album ? "albums" : "tracks"] || {}).items || []).filter(Boolean).map(x => ({ id: x.id, title: x.name, artist: names(x.artists), ...spotifyArt(album ? x.images : (x.album || {}).images) }));
     },
-    byArtist: artist => `artist:"${artist.replace(/"/g, "")}"`,
+    byArtist: artistField,
     async albumTracks(id) {
       const out = [];
       for (let url = `${SP}/albums/${id}/tracks?limit=50`; url;) {
@@ -488,8 +534,7 @@ const SERVICES = {
     },
     batch: 50, noDoubles: true,
     // no_duplicate refuse tout le lot (409) si un seul titre y est déjà : seul, ce titre-là est donc bien en place
-    add: (playlist, ids) => qobuz("/playlist/addTracks", { playlist_id: playlist, track_ids: ids.join(","), no_duplicate: "true" }, true)
-      .catch(e => { if (e.code !== 409 || ids.length > 1) throw e; }),
+    add: (playlist, ids) => qobuz("/playlist/addTracks", { playlist_id: playlist, track_ids: ids.join(","), no_duplicate: "true" }, true),
     async places(playlist) {
       const list = [];
       for (let offset = 0, total = 1; offset < total; offset += 500) {
@@ -503,12 +548,46 @@ const SERVICES = {
     rename: (playlist, name) => qobuz("/playlist/update", { playlist_id: playlist, name }, true),
     remove: playlist => qobuz("/playlist/delete", { playlist_id: playlist }, true),
     trackUrl: id => "https://play.qobuz.com/track/" + id
+  },
+
+  deezer: {
+    label: "Deezer", albums: true,
+    refusal: ({ status }, { reason }) => status === 410 ? [t("plGone", { x: "Deezer" }), 410] : status === 403 ? [t("plFull", { x: "Deezer" }), 403]
+      : status === 400 && ["Deezer : " + reason, 400, true],
+    ref(s) {
+      return refOf(s.match(/^(?:https?:\/\/)?(?:www\.)?deezer\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(track|album)\/(\d+)(?:[/?#]|$)/i), s, /^\d{5,12}$/);
+    },
+    async search(query, album) {
+      const { data = [] } = await deezer("search.music", { query, filter: "ALL", output: album ? "ALBUM" : "TRACK", start: 0, nb: 10 });
+      return data.map(x => album ? { id: String(x.ALB_ID), title: x.ALB_TITLE, artist: x.ART_NAME, ...deezerArt(x) } : deezerTrack(x));
+    },
+    byArtist: artistField,
+    albumTracks: async id => (await deezer("song.getListByAlbum", { alb_id: id, nb: -1, start: 0 })).data.map(deezerTrack),
+    async create(title) {
+      const id = String(await deezer("playlist.create", { title, description: "", status: 1, songs: [] }, true)); // 1 : privée
+      return { id, url: DEEZER + "/playlist/" + id };
+    },
+    batch: 100, noDoubles: true,
+    // Comme Qobuz : un seul titre déjà là refuse tout le lot ; seul, il est donc bien en place. Pour tout autre refus, la
+    // playlist a peut-être disparu : la lire le dit
+    add: (playlist, ids) => deezer("playlist.addSongs", { playlist_id: playlist, songs: ids.map(id => [id, 0]), offset: -1 }, true).catch(async e => {
+      if (e.code === 400) await deezerPlaylist(playlist);
+      throw e;
+    }),
+    places: async playlist => (await deezerPlaylist(playlist, 10000)).SONGS.data.map(x => [String(x.SNG_ID), String(x.SNG_ID)]),
+    drop: (playlist, ids) => deezer("playlist.deleteSongs", { playlist_id: playlist, songs: ids.map(id => [id, 0]) }),
+    async rename(playlist, title) { // l'envoi remplace aussi ce qu'il ne dit pas
+      const { DATA } = await deezerPlaylist(playlist);
+      await deezer("playlist.update", { playlist_id: playlist, title, description: DATA.DESCRIPTION || "", status: DATA.STATUS });
+    },
+    remove: playlist => deezer("playlist.delete", { playlist_id: playlist }),
+    trackUrl: id => DEEZER + "/track/" + id
   }
 };
 const service = () => SERVICES[settings.platform];
 const SPOTIFY_LINK = /^(https?:\/\/open\.spotify\.com\/|spotify:)/i;
 const isLink = s => /^(https?:\/\/|spotify:)/i.test(s);
-const albumsWanted = () => service().albums && settings.albumMode;
+const albumsWanted = () => service().albums && (rows.length ? settings.albumMode : settings.textAlbums);
 const fullName = x => x.artist ? x.artist + " - " + x.title : x.title;
 
 // ---------------------------------------------------------------- Lecture de la liste
@@ -597,15 +676,17 @@ function score(line, found) {
 //   options  les résultats proposés, { label, album, tracks } ; pick : celui qui est choisi ; on : coché
 //   note     [clé de texte, variables], ou le message du service tel quel
 //   proposed ce que l'IA avait écrit, quand la ligne a reçu un vrai titre à la place
+//   off      éteinte par la personne, avant d'être cherchée ailleurs : trouvée, elle le reste
 let rows = [];
-let made = null;   // la playlist déjà créée : { id, url, name, lines, done: [ids ajoutés], refused: [ids refusés],
-                   // sent: [ids envoyés, sans réponse] } ; lines : la liste qu'elle suit ; id vide : supprimée, tout y
-                   // était refusé
-let kept = new Map(); // lignes déjà cherchées, reprises quand la liste change un peu
-const newRow = input => ({ input, state: "todo", options: [], pick: 0, on: false });
+let made = null;   // la playlist déjà créée : { id, url, name, done: [ids ajoutés], refused: [ids refusés],
+                   // sent: [ids envoyés, sans réponse] } ; id vide : supprimée, tout y était refusé
+// line : la ligne telle qu'elle est entrée dans la playlist ; elle la suit d'un service à l'autre, même quand son titre change
+const newRow = input => ({ input, line: input, state: "todo", options: [], pick: 0, on: false });
 const fromAi = input => typeof settings.aiLines[input] === "string";
 // Une IA ne reçoit que ce qu'une IA ou la personne a écrit : Spotify interdit de lui envoyer ses titres
 const forAi = input => settings.aiLines[input] === false || isLink(input) ? "" : fromAi(input) ? settings.aiLines[input] : input;
+// Les lignes de la playlist, telles qu'elle les garde et telles qu'une IA les a reçues
+const knownLines = () => rows.flatMap(r => [r.input, forAi(r.input)]).map(l => l.trim());
 const started = () => !!made && !!made.id;
 const playlistName = () => settings.plName.trim() || t("plDefault");
 const inState = state => rows.filter(r => r.state === state).length;
@@ -614,72 +695,38 @@ const unsearched = () => inState("todo");
 const holes = () => settings.aiSpares.length ? rows.filter(r => r.state === "none" && fromAi(r.input)) : [];
 const toSearch = () => unsearched() + holes().length;
 
-// Le travail en cours et les recherches faites restent trois jours sur l'appareil : fermer l'app, se reconnecter ou
-// attendre un quota ne fait rien refaire
-const WORK_KEY = "m3u_work", CACHE_KEY = "m3u_cache", KEEP = 3 * 86400000;
-const fresh = saved => saved && Date.now() - saved.at < KEEP ? saved : null;
-const oldCache = fresh(disk.read(CACHE_KEY)) || { at: Date.now(), items: [] };
+// Les recherches faites restent trois jours sur l'appareil : se reconnecter ou attendre un quota ne les fait pas refaire
+const CACHE_KEY = "m3u_cache", recent = at => Date.now() - at < 3 * 86400000;
+const savedCache = disk.read(CACHE_KEY), oldCache = savedCache && recent(savedCache.at) ? savedCache : { at: Date.now(), items: [] };
 const searchCache = new Map(oldCache.items);
 let saving = 0, cacheChanged = false;
-const writeFirst = (key, value) => disk.write(key, value) || (disk.remove(CACHE_KEY), disk.write(key, value)); // plein : le travail passe avant le cache
-function saveRows() {
-  clearTimeout(saving); saving = 0;
-  if (!rows.length && !made) { disk.remove(WORK_KEY); return; }
-  writeFirst(WORK_KEY, { at: Date.now(), platform: settings.platform, album: settings.albumMode, rows, made, kept: rows.length ? [] : [...kept.values()] });
-  if (started() && rows.length) keepPlaylist();
-}
+const writeFirst = (key, value) => disk.write(key, value) || (disk.remove(CACHE_KEY), disk.write(key, value)); // plein : la playlist passe avant le cache
 
-// « Mes playlists » : chaque playlist créée reste sur l'appareil, sans limite de temps, avec ses lignes et leurs choix. Elle se
-// rouvre telle quelle, et ses changements partent vers la même playlist.
+// « Mes playlists » : chaque playlist y entre dès qu'elle a des titres, et y reste, sans limite de temps, avec ses lignes et leurs
+// choix. Elle se rouvre telle quelle, sous la même clé avant et après son envoi.
 const KEPT_KEY = "m3u_pl_";
-const keptKey = () => KEPT_KEY + settings.platform + "_" + made.id;
 // Le cas courant, une ligne et son titre, tient en six valeurs : la place est comptée sur l'appareil
 const pack = r => {
   const [o, more] = r.options, [x, second] = (o && o.tracks) || [];
-  return r.state !== "ok" || more || !x || second || o.album || r.note ? r : [r.input, r.on, x.id, x.title, x.artist, x.img];
+  return r.state !== "ok" || more || !x || second || o.album || r.note || r.name || r.line !== r.input ? r : [r.input, r.on, x.id, x.title, x.artist, x.img];
 };
 const unpack = r => {
-  if (!Array.isArray(r)) return r;
+  if (!Array.isArray(r)) return { line: r.input, ...r };
   const [input, on, id, title, artist, img] = r, track = { id, title, artist, img };
   return { ...newRow(input), state: "ok", on, options: [{ ...track, label: fullName(track), tracks: [track] }] };
 };
+const OWN = ["platform", "kin", "albumMode", "plName", "aiLines", "aiSpares"];
+const own = from => Object.fromEntries(OWN.map(k => [k, k in from ? from[k] : DEFAULTS[k]]));
 let keptOk = true; // la dernière copie a trouvé sa place
-function keepPlaylist() {
-  const { platform, albumMode, plName, autoName, aiLines } = settings;
-  keptOk = writeFirst(keptKey(), { at: made.at, n: made.done.length, cover: covers(rows)[0], open: changed(), platform, albumMode, plName, autoName, aiLines, made, rows: rows.map(pack) });
-}
-// Ce qu'une ligne en montre, sans retenir ses titres
-function myPlaylists() {
-  return disk.keys(KEPT_KEY).map(key => { const { at, n, cover, open, platform, plName, made } = disk.read(key) || {}; return { key, at, n, cover, open, platform, plName, first: made && made.name }; })
-    .filter(p => p.first && SERVICES[p.platform]).sort((a, b) => b.at - a.at);
-}
-function takeBack({ rows: lines, made: was, platform, albumMode, plName, autoName, aiLines }) {
-  rows = lines.map(unpack);
-  made = was;
-  kept = new Map();
-  save({ platform, albumMode, plName, autoName, aiLines, aiSpares: [], isList: true, tracks: rows.map(r => r.input).join("\n") });
-}
-// La liste à l'écran est-elle dans « Mes playlists » ? Retouchée à la main depuis, elle n'y est plus
-const isKept = () => started() && rows.length > 0;
-function openKept(key) {
-  const playlist = disk.read(key);
-  if (busy || !playlist || (!isKept() && $("tracks").value.trim() && !confirm(t("replaceConfirm")))) return;
-  if ($("mineDialog").open) $("mineDialog").close();
-  takeBack(playlist);
-  $("results").hidden = true; // l'écran change d'abord : ni l'ancienne liste ni le champ de l'accueil ne se mettent en page pour rien
-  go("list");
-  fillFields();
-  saveRows();
-  status("");
-  render();
-}
-// La liste de l'accueil est celle d'une playlist gardée : un passage par un autre service ou quatre jours sans ouvrir l'app ne
-// l'en détachent pas, sinon le même envoi en créerait une seconde
-function findKept() {
-  const list = splitList(settings.tracks).join("\n"), inputOf = r => Array.isArray(r) ? r[0] : r.input;
-  const [mine] = !list ? [] : disk.keys(KEPT_KEY).map(key => disk.read(key))
-    .filter(p => p && p.made && p.platform === settings.platform && p.albumMode === settings.albumMode && p.rows.map(inputOf).join("\n") === list).sort((a, b) => b.at - a.at);
-  if (mine) takeBack(mine);
+function saveRows() {
+  clearTimeout(saving); saving = 0;
+  if (!rows.length) return;
+  const now = Date.now();
+  if (!settings.current) save({ current: KEPT_KEY + now });
+  if (!settings.kin) save({ kin: settings.current });
+  const sent = started();
+  keptOk = writeFirst(settings.current, { at: sent ? made.at : now, seen: now, n: sent ? made.done.length : chosenTracks().length || rows.length, cover: covers()[0],
+    open: changed(), ...own(settings), made, rows: rows.map(pack) });
 }
 function saveWork() {
   saveRows();
@@ -688,14 +735,116 @@ function saveWork() {
 }
 const saveSoon = () => { saving = saving || setTimeout(saveRows, 500); }; // le cache, lourd, attend la fin de la recherche
 
-function restoreWork() {
-  const work = fresh(disk.read(WORK_KEY));
-  if (!work || work.platform !== settings.platform || work.album !== settings.albumMode) return findKept();
-  if (work.rows.length && work.rows.map(r => r.input).join("\n") !== splitList(settings.tracks).join("\n")) return findKept();
-  rows = work.rows;
-  kept = new Map((work.kept || []).map(r => [r.input, r])); // la liste était en train de changer
-  made = work.made && { name: playlistName(), lines: rows.map(r => r.input), sent: [], at: work.at, ...work.made }; // écrit par une version précédente,
-  if (isKept() && !disk.read(keptKey())) keepPlaylist(); // qui ne gardait pas ses playlists
+// Ce qu'une ligne de « Mes playlists » en montre, sans retenir ses titres. La même liste préparée sur plusieurs services ne s'y
+// montre qu'une fois, telle qu'on l'a quittée, et une fois de plus par service où elle a été envoyée ; asleep : celles qu'elle cache
+function myPlaylists() {
+  const all = disk.keys(KEPT_KEY).map(key => { const { at, seen, n, cover, open, platform, kin = key, plName, made } = disk.read(key) || {}; return { key, at, seen, n, cover, open, platform, kin, sent: !!(made && made.id), name: plName || (made && made.name) || t("plDefault") }; }).filter(p => SERVICES[p.platform]);
+  const asleep = p => !p.sent && all.some(o => o.kin === p.kin && o.seen > p.seen);
+  return all.filter(p => !asleep(p)).map(p => ({ ...p, asleep: all.filter(o => o.kin === p.kin && asleep(o)).map(o => o.key) })).sort((a, b) => b.at - a.at);
+}
+function load(current, playlist) {
+  rows = playlist.rows.map(unpack);
+  made = playlist.made;
+  save({ current, ...own(playlist) });
+}
+function takeBack(current, playlist) {
+  load(current, playlist);
+  saveRows(); // rouverte à l'instant : c'est elle que l'app remontrera
+}
+// Un autre onglet a changé la playlist à l'écran, l'a envoyée ou l'a retirée : celui-ci suit, sans rien écrire par-dessus
+function follow(playlist) {
+  clearTimeout(saving); saving = 0;
+  if (!playlist) { rows = []; leave(); return; }
+  load(settings.current, playlist);
+  go();
+  fillFields();
+  status("");
+  render();
+}
+function openKept(key) {
+  const playlist = disk.read(key);
+  if (busy || !playlist) return;
+  $("mineDialog").close();
+  takeBack(key, playlist);
+  go();
+  fillFields();
+  status("");
+  render();
+}
+
+// Une playlist neuve, à l'écran ; celle d'avant est dans « Mes playlists ». Le texte de l'accueil, devenu playlist, s'efface.
+function newList(lines, { name = "", aiLines = {}, aiSpares = [], keepText = !lines.length, names = {}, albumMode = lines.length > 0 && settings.textAlbums } = {}) {
+  saveWork();
+  rows = lines.map(l => names[l] ? { ...newRow(l), name: names[l] } : newRow(l));
+  made = null;
+  save({ current: "", kin: "", plName: name, albumMode, aiLines, aiSpares, ...(!keepText && { tracks: "", textAlbums: false }) });
+  fillFields();
+  saveRows();
+}
+function leave() {
+  saveWork();
+  if (rows.length && !keptOk && !confirm(t("leaveFull"))) return;
+  newList([]);
+  status("");
+  go();
+  render();
+}
+// Compte relié, la recherche part toute seule. Sinon, les titres se lisent et s'exportent déjà, et le bouton du bas dit la suite.
+// hold : la personne a tout arrêté, rien ne part
+async function showList(intro = "", kind = "", hold = false) {
+  if (isConnected(settings.platform) && toSearch() && !hold) return checkTracks(intro);
+  go();
+  renderResults();
+  status(intro, kind);
+}
+
+// Un autre service, choisi sur la playlist, cherche les mêmes titres. Chaque service garde la sienne, avec son nom et ses choix :
+// y revenir la rend, avec les titres ajoutés entre-temps.
+function switchTo(platform) {
+  saveWork();
+  const { current, kin } = settings, untouched = !started() && unsearched() === rows.length, aiLines = { ...settings.aiLines };
+  const list = rows.map(r => {
+    const input = abroad(r);
+    if (aiLines[r.input] === false) aiLines[input] = false; // venu de Spotify : jamais envoyé à une IA
+    return { ...newRow(input), line: r.line, off: turnedOff(r) };
+  });
+  save({ platform });
+  status("");
+  if (!rows.length) { render(); return; }
+  const key = disk.keys(KEPT_KEY).find(k => { const p = k !== current && disk.read(k); return p && p.kin === kin && p.platform === platform; });
+  if (key) {
+    if (untouched) disk.remove(current); // rien n'y a encore été fait
+    load(key, disk.read(key));
+    const had = new Set(rows.map(r => r.line));
+    rows.push(...list.filter(r => !had.has(r.line)));
+    save({ aiLines: { ...aiLines, ...settings.aiLines } });
+  } else {
+    save({ current: untouched ? current : "", aiLines });
+    rows = list;
+    made = null;
+  }
+  saveRows();
+  fillFields();
+  renderPage();
+  if (toSearch()) showList(); else renderResults();
+}
+// Un lien ou un numéro ne dit rien à un autre service : le nom écrit avec lui passe, sinon le lien, que l'app y dira illisible
+function abroad({ input, name }) {
+  const s = service(), ref = s.ref(input);
+  return !ref ? input : name || (isLink(input) ? input : s.trackUrl(ref.id));
+}
+
+// Au démarrage : la playlist que l'app montrait, si elle s'est fermée depuis moins de trois jours
+function restore() {
+  const work = disk.read("m3u_work"), last = disk.read(settings.current); // « m3u_work » : la liste en cours, telle que la gardait une version précédente
+  disk.remove("m3u_work");
+  if (work && work.rows.length) {
+    const { platform, album: albumMode, rows, made } = work;
+    save({ tracks: "" });
+    takeBack(made && made.id ? KEPT_KEY + platform + "_" + made.id : "", { ...own(settings), platform, albumMode, rows, made: made && { name: playlistName(), sent: [], at: work.at, ...made } });
+  } else if (last && recent(last.seen)) takeBack(settings.current, last);
+  else save({ current: "", kin: "", plName: "", albumMode: false, textAlbums: settings.textAlbums || !settings.current && settings.albumMode && !!settings.tracks });
+  fillFields();
 }
 
 const inFlight = new Map(); // deux lignes qui cherchent la même chose au même moment partagent la requête
@@ -777,21 +926,22 @@ async function findRow(input, ai = fromAi(input)) {
 // intro : ce que l'app a déjà à dire, par exemple le coût d'une demande à une IA
 async function checkTracks(intro = "") {
   if (busy) return;
-  if (rows.length && !toSearch()) { status(""); go("list"); return; } // la liste n'a pas changé
-  if (!direct()) { if ($("tracks").value.trim()) openLink(settings.platform, "", "check"); else status(t("empty"), "bad"); return; }
-  if (!rows.length) {
-    rows = splitList($("tracks").value).map(input => kept.get(input) || newRow(input));
-    if (made && rows.length) follow();
+  const fresh = !rows.length;
+  if (fresh) {
+    const lines = splitList($("tracks").value);
+    if (!lines.length) { status(t("empty"), "bad"); return; }
+    newList(lines);
   }
-  if (!rows.length) { status(t("empty"), "bad"); return; }
-  if (!isConnected(settings.platform)) {
-    saveWork();
-    login(settings.platform, "check");
+  if (!toSearch()) return;
+  if (!isConnected(settings.platform)) { // elle se lit et s'exporte d'abord ; au retour de la connexion, elle est là
+    showList();
+    if (!fresh) connect(settings.platform, "check");
     return;
   }
-  setBusy("check");
-  go("list");
+  busy = "check"; // les lignes d'abord : setBusy ne met pas en page celles qui s'en vont
   renderResults();
+  setBusy("check");
+  go();
   taken = new Set();
   rows.flatMap(pickedTracks).forEach(take);
   claims = new Map();
@@ -805,8 +955,9 @@ async function checkTracks(intro = "") {
       const i = next++;
       if (rows[i].state !== "todo") continue;
       try {
-        const row = await findRow(rows[i].input);
-        if (row.input === rows[i].input) rows[i] = row; else replaceRow(rows[i], row, true);
+        const { input, line, name, off } = rows[i], row = await findRow(input);
+        Object.assign(row, { line }, name && { name }, off && { on: false, off });
+        if (row.input === input) rows[i] = row; else replaceRow(rows[i], row, true);
         arrive(row);
       } catch (e) {
         if (!e.refused) { failure = failure || e; return; }
@@ -829,8 +980,9 @@ async function checkTracks(intro = "") {
   if (!holes().length) for (const r of rows) if (r.state === "none" && r.options.length) r.state = "check";
   const stopped = stopAsked;
   saveWork();
-  setBusy("");
+  busy = "";
   renderResults();
+  setBusy("");
   if (failure && !stopped) status((intro && intro + "\n") + failure.message + (total > unsearched() ? "\n" + t("kept") : ""), "bad");
   else showSummary(stopped, intro);
   relink(failure);
@@ -841,6 +993,7 @@ function showSummary(stopped, intro = "") {
   status((intro && intro + "\n") + (stopped ? t("stopped") + " " : "") + t("summary", { ok, check, none }), !(ok + check) ? "bad" : stopped || intro ? "" : "calm"); // les titres à regarder sont déjà en tête de la playlist
 }
 
+const turnedOff = r => !r.on && (!!r.off || r.state === "ok"); // par la personne ; un doute, lui, attend son choix
 const pickedTracks = row => (row.on && row.options[row.pick] && row.options[row.pick].tracks) || [];
 const chosenTracks = () => [...new Map(rows.flatMap(pickedTracks).map(x => [x.id, x])).values()];
 const inPlaylist = x => !!made && made.done.includes(x.id);
@@ -853,56 +1006,22 @@ const droppedTracks = (chosen = chosenTracks()) => {
 };
 const renamed = () => started() && made.name !== playlistName();
 const changed = () => leftTracks().length > 0 || droppedTracks().length > 0 || renamed();
-// La liste retouchée est-elle encore celle de la playlist ? Oui si la moitié de ses lignes y restent, ou, sous le même nom, si la
-// moitié de la liste en vient. Avec moins, sous le même nom, seule la personne le sait. Encore vide, elle sert à toute liste du
-// même nom.
-function sameList() {
-  const sameName = made.name === playlistName(), common = rows.filter(r => made.lines.includes(r.input)).length;
-  if (!made.done.length && !made.sent.length) return sameName;
-  if (2 * common >= (sameName ? Math.min(made.lines.length, rows.length) : made.lines.length)) return true;
-  return sameName && common > 0 && confirm(t("sameAsk", { x: made.name }));
-}
-// La playlist suit la liste retouchée, ou la laisse à une nouvelle, qui ne reprend pas son nom
-function follow() {
-  if (sameList()) { made.lines = rows.map(r => r.input); return; }
-  if (started() && !renamed()) setName("");
-  made = null;
-}
-
-// Met une autre ligne à la place d'une ligne, dans la liste aussi
+// Met une autre ligne à la place d'une ligne, ou l'enlève
 function replaceRow(row, other, ai) {
-  const twice = !ai && rows.some(r => r !== row && r.input === other.input); // corrigée en un titre déjà présent
-  rows.splice(rows.indexOf(row), 1, ...(twice ? [] : [other]));
-  if (made) made.lines = made.lines.map(l => l === row.input ? other.input : l);
+  const twice = !ai && other && rows.some(r => r !== row && r.input === other.input); // corrigée en un titre déjà présent
+  rows.splice(rows.indexOf(row), 1, ...(!other || twice ? [] : [other]));
   const aiLines = { ...settings.aiLines };
   delete aiLines[row.input];
-  if (ai) aiLines[other.input] = other.proposed || other.input;
-  listRows({ aiLines });
-}
-
-// Le champ de l'accueil suit les lignes de la playlist
-function listRows(changes = {}) {
-  $("tracks").value = rows.map(r => r.input).join("\n");
-  save({ ...changes, tracks: $("tracks").value, isList: true });
-  renderBar(); // le compte de l'accueil, caché ici, se refait en y revenant
+  if (ai) { aiLines[other.input] = other.proposed || other.input; other.line = row.line; } // la même place dans la playlist
+  save({ aiLines });
+  renderBar();
   saveSoon();
 }
 
-// Oublie les résultats. keep : la liste a seulement changé, les lignes identiques resservent, et la playlist créée la suivra
-function resetResults(keep) {
-  kept = keep ? new Map([...kept, ...rows.filter(r => r.state !== "todo").map(r => [r.input, r])]) : new Map();
-  if (!keep) made = null;
-  const first = rows.length > 0;
-  rows = [];
-  // La première lettre s'écrit tout de suite : l'app tuée juste après retrouve la playlist que la liste suit. Les suivantes n'y changent rien
-  if (keep && !cacheChanged && !first) saveSoon(); else saveWork();
-  renderResults();
-}
-
 // La pochette : les images des neuf premiers titres gardés, dans leur ordre d'arrivée ; quatre, ou une seule, s'il y en a peu
-const covers = list => [...new Set(list.filter(r => r.on && r.options[r.pick]).map(r => r.options[r.pick].img).filter(Boolean))];
-function renderCover(from = rows) {
-  const found = covers(from);
+const covers = () => [...new Set(rows.filter(r => r.on && r.options[r.pick]).map(r => r.options[r.pick].img).filter(Boolean))];
+function renderCover() {
+  const found = covers();
   const room = busy === "check" ? rows.length : found.length, side = room > 8 ? 3 : room > 3 ? 2 : 1, art = $("art");
   const fresh = found.filter(url => ![...art.children].some(node => node.dataset.url === url));
   const next = () => fresh.splice(0, 1).map(url => { const img = picture(url, paint); img.dataset.url = url; return img; });
@@ -942,15 +1061,16 @@ function showSleeve(i) {
 
 // Les titres à regarder d'abord ; l'ordre de la playlist, lui, reste celui de la liste
 function renderResults() {
-  const groups = [{ state: "check", title: t("gCheck"), hint: t("gCheckHint") }, { state: "ok" }, { state: "none", title: t("gNone", { x: service().label }), hint: t("gNoneHint") }]
-    .map(g => ({ ...g, some: rows.filter(r => r.state === g.state) })).filter(g => g.some.length);
+  const groups = [{ state: "check", title: t("gCheck"), hint: t("gCheckHint") }, { state: "ok", hint: !busy && t(inState("ok") ? "rowHint" : "todoHint") }, { state: "none", title: t("gNone", { x: service().label }), hint: t("gNoneHint") }]
+    .map(g => ({ ...g, some: rows.filter(r => r.state === g.state || (r.state === "todo" && g.state === "ok")) })).filter(g => g.some.length);
   $("results").hidden = !groups.length;
   const shown = new Map([...$("results").querySelectorAll("li > img")].filter(img => tones.has(img.src)).map(img => [img.src, img]));
   $("results").replaceChildren(...groups.flatMap(({ state, title, hint, some }) => {
     const list = el("ul", { className: state }, ...some.map(row => renderRow(row, shown)));
-    return title ? [el("h2", {}, neat(`${title} (${some.length})`), el("small", { textContent: neat(hint) })), list] : [list];
+    const head = title ? el("h2", {}, neat(`${title} (${some.length})`), el("small", { textContent: neat(hint) })) : hint && el("p", { className: "info", textContent: hint });
+    return head ? [head, list] : [list];
   }), el("div", { id: "more" }, el("div", { className: "links" },
-    pill(t(albumsWanted() ? "addOneAlbum" : "addOne"), addRow, { id: "btnOne", disabled: !!busy }), pill(t("addMore"), () => openAi(true), { id: "btnMore", disabled: !!busy }))));
+    pill(t(albumsWanted() ? "addOneAlbum" : "addOne"), addRow, { id: "btnOne", disabled: !!busy }), pill(t("addMore"), () => openAi(), { id: "btnMore", disabled: !!busy }))));
   renderCover();
   renderBar();
 }
@@ -962,20 +1082,19 @@ function renderMine(panel = $("mineDialog").open) {
   mineCount = all.length;
   const line = p => {
     const x = labelOf(p.platform), when = new Date(p.at).toLocaleDateString(settings.lang, { day: "numeric", month: "short" });
-    const facts = [x, t("nTracks", { n: p.n }), when, p.open && t("toUpdate")].filter(Boolean).join(", ");
+    const facts = [x, t("nTracks", { n: p.n }), when, !p.sent ? t("notSent") : p.open && t("toUpdate")].filter(Boolean).join(", ");
     const open = el("button", { type: "button", className: "kept", onclick: () => openKept(p.key) },
-      p.cover ? picture(p.cover, () => {}, { loading: "lazy" }) : drawn(SLEEVES[p.first.length % SLEEVES.length]), el("span", {}, el("b", { textContent: p.plName || p.first }), el("small", { textContent: facts })));
+      p.cover ? picture(p.cover, () => {}, { loading: "lazy" }) : drawn(SLEEVES[p.name.length % SLEEVES.length]), el("span", {}, el("b", { textContent: p.name }), el("small", { textContent: facts })));
     return { p, x, open };
   };
   $("mineList").replaceChildren(...all.slice(0, 3).map(p => el("li", {}, line(p).open)));
-  $("btnMine").hidden = !all.length;
   if (!panel) return;
   $("mineAll").replaceChildren(...all.map(line).map(({ p, x, open }) => {
     const forget = el("button", { type: "button", className: "round press forget", ariaLabel: t("forget"), title: t("forget"), onclick: () => {
-      if (!confirm(t("forgetAsk", { x }))) return;
-      if (started() && p.key === keptKey()) { setList([]); status(""); go("home"); }
-      disk.remove(p.key);
+      if (!confirm(t(p.sent ? "forgetAsk" : "forgetDraft", { x }))) return;
+      for (const key of [p.key, ...p.asleep]) disk.remove(key);
       renderMine();
+      renderCount();
       if (!all[1]) $("mineDialog").close();
     } });
     forget.innerHTML = '<svg><use href="#i-x"/></svg>';
@@ -985,14 +1104,14 @@ function renderMine(panel = $("mineDialog").open) {
 
 const pill = (textContent, onclick, more) => el("button", { type: "button", className: "pill press", textContent, onclick, ...more });
 
-// Pendant la recherche, un titre trouvé vient se poser à sa place, sans redessiner les autres
+const lineAt = n => $("results").querySelector(`li[data-n="${n}"]`);
+
+// Pendant la recherche, un titre trouvé prend la place de sa ligne, sans redessiner les autres
 function arrive(row) {
   if (row.state !== "ok") return;
-  let list = $("results").querySelector("ul.ok");
-  if (!list) { list = el("ul", { className: "ok" }); ($("results").querySelector("h2:has(+ .none)") || $("more")).before(list); $("results").hidden = false; }
-  const item = renderRow(row);
+  const item = renderRow(row), line = lineAt(item.dataset.n);
   item.classList.add("in");
-  list.insertBefore(item, [...list.children].find(other => Number(other.dataset.n) > Number(item.dataset.n)) || null);
+  if (line) line.replaceWith(item);
   renderCover();
   renderBar();
 }
@@ -1003,12 +1122,23 @@ const ownTone = s => `hsl(${[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) %
 // shown : les pochettes déjà chargées, par adresse. Reprises telles quelles, elles ne clignotent pas quand la liste se redessine
 function renderRow(row, shown = new Map()) {
   const option = row.state !== "none" && row.options[row.pick], tracks = (option && option.tracks) || [], n = rows.indexOf(row) + 1;
-  const refused = tracks.filter(x => made && made.refused.includes(x.id)), asked = cleanLine(row.input), cut = asked.indexOf(" - ");
-  const face = !option ? cut > 0 && !isLink(asked) ? { artist: asked.slice(0, cut), title: asked.slice(cut + 3) } : { title: row.input } : option.title ? option : { title: option.label };
+  const refused = tracks.filter(x => made && made.refused.includes(x.id)), asked = row.name || cleanLine(row.input), cut = asked.indexOf(" - ");
+  const face = !option || row.name ? cut > 0 && !isLink(asked) ? { artist: asked.slice(0, cut), title: asked.slice(cut + 3) } : { title: asked } : option.title ? option : { title: option.label };
   const item = el("li", { className: [row.state === "check" ? "check-row" : row.state, refused.length ? "refused" : "", row.on || !option ? "" : "off"].join(" ").trim() });
   item.dataset.n = n;
-  const text = el("div", {}, el("b", { textContent: face.title }));
-  if (face.artist) text.append(el("span", { className: "by", textContent: face.artist }));
+  const links = el("div", { className: "links" }), calm = row.state === "todo" || row.state === "ok" && !refused.length;
+  const fill = () => {
+    if (tracks.length) links.append(el("a", { className: "pill press", href: service().trackUrl(tracks[0].id), target: "_blank", rel: "noopener", textContent: t("listen") }));
+    links.append(pill(t("fix"), () => askTitle(links, t("fix"), asked, lines => fixRow(row, lines))));
+    if (!option) links.append(pill(t("remove"), () => removeRow(row))); // sans interrupteur pour l'éteindre
+  };
+  // Un titre trouvé, ou pas encore cherché, garde ses gestes repliés : le toucher les montre
+  const name = [el("b", { textContent: face.title }), face.artist && el("span", { className: "by", textContent: face.artist })].filter(Boolean);
+  const text = el("div", {}, ...(calm ? [el("button", { type: "button", className: "face", ariaExpanded: "false", disabled: !!busy, onclick: e => {
+    if (!links.children.length) fill();
+    if (links.isConnected) links.remove(); else text.append(links);
+    e.currentTarget.ariaExpanded = String(links.isConnected);
+  } }, ...name)] : name));
   const tag = textContent => text.append(el("small", { className: "tag", textContent }));
   if (option && tracks.length !== 1) text.append(el("small", { textContent: t("nTracks", { n: tracks.length }) }));
   if (row.state === "check") tag(t("asked", { x: row.input }));
@@ -1018,12 +1148,7 @@ function renderRow(row, shown = new Map()) {
     const choices = row.options.map((o, i) => el("option", { value: i, textContent: o.label, selected: i === row.pick }));
     text.append(el("select", { className: "field", ariaLabel: t("gCheck"), onchange: e => changePick(row, Number(e.target.value)) }, ...choices));
   }
-  if (row.state !== "ok" || refused.length) {
-    const links = el("div", { className: "links" });
-    if (tracks.length) links.append(el("a", { className: "pill press", href: service().trackUrl(tracks[0].id), target: "_blank", rel: "noopener", textContent: t("listen") }));
-    links.append(pill(t("fix"), () => askTitle(links, t("fix"), row.input, other => replaceRow(row, other, false))));
-    text.append(links);
-  }
+  if (!calm) { fill(); text.append(links); }
   // La pochette donne sa couleur à l'interrupteur. Elle ne se charge qu'à l'approche de l'écran : une liste peut avoir mille titres
   const color = tone => item.style.setProperty("--on", tone || ownTone(face.artist || face.title));
   const url = option && option.img, again = shown.get(url);
@@ -1031,41 +1156,59 @@ function renderRow(row, shown = new Map()) {
   color(tones.get(url));
   item.append(again || (url ? picture(url, color, { loading: "lazy", decoding: "auto" }) : el("span", { className: "blank" })), text);
   if (option) {
-    const onchange = e => { row.on = e.target.checked; item.classList.toggle("off", !row.on); saveWork(); renderCover(); renderBar(); };
+    const onchange = e => { row.on = e.target.checked; row.off = !row.on; item.classList.toggle("off", !row.on); saveWork(); renderCover(); renderBar(); };
     item.append(el("input", { type: "checkbox", role: "switch", className: "switch", ariaLabel: t("include") + " " + option.label, checked: row.on, disabled: !!busy, onchange }));
   }
   return item;
 }
 
-// Un titre écrit à la main dans la playlist, cherché seul. spot : ce que le champ remplace ; put : où va la ligne trouvée
-function askTitle(spot, label, value, put) {
-  const onkeydown = e => { if (e.key === "Enter") run(); };
-  const field = el("input", { type: "text", className: "field", ariaLabel: label, value, placeholder: albumsWanted() ? "" : t("oneHint"), autocomplete: "off", enterKeyHint: "search", onkeydown });
-  const run = async () => {
-    const input = field.value.trim();
-    if (busy || !input) return;
-    setBusy("other");
-    status(t("checking", { n: 0, total: 1 }));
-    try {
-      put(await findRow(input, false));
-      setBusy("");
-      renderResults();
-      showSummary();
-    } catch (e) { setBusy(""); status(e.message, "bad"); }
-  };
+// Un champ, dans la playlist, pour écrire un titre à la main. spot : ce qu'il remplace ; use : ce qu'on fait des lignes écrites
+function askTitle(spot, label, value, use) {
+  const run = () => { const lines = splitList(field.value); if (!busy && lines.length) use(lines); };
+  const field = el("input", { type: "text", className: "field", ariaLabel: label, value, placeholder: albumsWanted() ? "" : t("oneHint"), autocomplete: "off", enterKeyHint: "search", onkeydown: e => { if (e.key === "Enter") run(); } });
   spot.replaceWith(field, el("div", { className: "links" }, pill(t("search"), run)));
   field.focus({ preventScroll: true });
   showField();
+  return field;
 }
 
-// Le titre neuf va à la fin ; déjà là, il se montre seulement
+async function fixRow(row, [input]) {
+  if (!isConnected(settings.platform)) { // il se cherchera avec les autres, une fois relié
+    replaceRow(row, newRow(input), false);
+    showList();
+    return;
+  }
+  setBusy("other");
+  status(t("checking", { n: 0, total: 1 }));
+  try {
+    replaceRow(row, await findRow(input, false), false);
+    busy = "";
+    renderResults();
+    setBusy("");
+    showSummary();
+  } catch (e) { setBusy(""); status(e.message, "bad"); }
+}
+
+function removeRow(row) {
+  replaceRow(row);
+  if (rows.length) { showList(); return; }
+  if (!started()) disk.remove(settings.current);
+  leave();
+}
+
+// Les titres neufs vont à la fin, un seul écrit ou toute une liste collée ; déjà là, ils se montrent seulement
 function addRow() {
-  askTitle($("more").firstChild, $("btnOne").textContent, "", row => {
-    const { input } = row;
-    if (!rows.some(r => r.input === input)) rows.push(row);
-    listRows();
-    setTimeout(() => { const n = rows.findIndex(r => r.input === input) + 1, line = $("results").querySelector(`li[data-n="${n}"]`); if (line) line.scrollIntoView({ block: "center" }); });
-  });
+  const add = async lines => {
+    rows.push(...lines.filter(input => !rows.some(r => r.input === input)).map(newRow));
+    saveRows();
+    await showList();
+    const line = lineAt(rows.findIndex(r => r.input === lines[0]) + 1);
+    if (line) line.scrollIntoView({ block: "center" });
+  };
+  askTitle($("more").firstChild, $("btnOne").textContent, "", add).onpaste = e => { // un champ d'une ligne collerait toute la liste bout à bout
+    const lines = splitList(e.clipboardData.getData("text"));
+    if (lines.length > 1) { e.preventDefault(); add(lines); }
+  };
 }
 
 async function changePick(row, index) {
@@ -1076,7 +1219,7 @@ async function changePick(row, index) {
     setBusy("");
     if (!option.tracks) { renderResults(); return; }
   }
-  row.pick = index; row.on = true;
+  row.pick = index; row.on = true; row.off = false;
   saveWork();
   renderResults();
 }
@@ -1085,7 +1228,7 @@ async function changePick(row, index) {
 async function createPlaylist() {
   const s = service(), blank = !started() || !made.done.length;
   if (busy || !chosenTracks().length || !changed()) return;
-  if (!isConnected(settings.platform)) { saveWork(); connect(settings.platform, "check"); return; } // au retour, la playlist est là
+  if (!isConnected(settings.platform)) { saveWork(); connect(settings.platform, "check"); return; }
   if (made) { // éteints depuis un envoi sans réponse : à retirer, qu'ils soient arrivés ou non
     const wanted = new Set(chosenTracks().map(x => x.id));
     made.done.push(...made.sent.filter(id => !wanted.has(id)));
@@ -1107,7 +1250,7 @@ async function createPlaylist() {
     made.sent = part.map(x => x.id);
     saveRows(); // l'app peut être fermée avant la réponse
     try {
-      await s.add(made.id, made.sent);
+      await s.add(made.id, made.sent).catch(e => { if (!s.noDoubles || e.code !== 409 || part.length > 1) throw e; }); // seul et refusé en double : il y est déjà
       made.done.push(...made.sent);
       made.sent = [];
       refusals = 0;
@@ -1139,8 +1282,7 @@ async function createPlaylist() {
   const allowed = e => { if (e.code !== 403) throw e; failure = e; }; // ce geste-là n'est pas permis : les autres se font quand même
   try {
     if (!started()) made = { ...await s.create(playlistName()), name: playlistName(), done: [], refused: made ? made.refused : [], sent: [], at: Date.now() };
-    if (!settings.plName.trim()) setName(made.name); // le nom donné d'office changerait avec la langue
-    made.lines = rows.map(r => r.input);
+    if (!settings.plName.trim()) { save({ plName: made.name }); fillFields(); } // le nom donné d'office changerait avec la langue
     saveRows();
     await dropAll().catch(allowed);
     await addAll(todo);
@@ -1153,13 +1295,14 @@ async function createPlaylist() {
     }
   } catch (e) { failure = e; }
   const stopped = failure instanceof Stopped, refusedAll = started() && blank && !made.done.length && (!failure || failure.refused);
-  if (made && failure && failure.code === 410) { disk.remove(keptKey()); made = null; } // supprimée entre-temps
+  if (made && failure && failure.code === 410) made = null; // supprimée entre-temps
   // Ne pas laisser une playlist vide dans le compte ; s'il reste des titres à essayer, ceux qui sont refusés restent connus
-  else if (refusedAll && s.remove) await s.remove(made.id).then(() => { disk.remove(keptKey()); made = leftTracks().length ? { ...made, id: "" } : null; }, () => {});
+  else if (refusedAll && s.remove) await s.remove(made.id).then(() => { made = leftTracks().length ? { ...made, id: "" } : null; }, () => {});
   else if (made) made.at = Date.now();
   saveRows();
-  setBusy("");
+  busy = "";
   renderResults();
+  setBusy("");
   renderMine();
   relink(failure);
   const lines = [], why = failure && !stopped ? failure.message : "";
@@ -1168,21 +1311,21 @@ async function createPlaylist() {
   lines.push(!blank && changed() ? t("notDone") : t(blank ? "created" : "updated", { n, total }));
   if (lost.length) lines.push(t("refused", { x: s.label }) + " : " + lost.slice(0, 5).map(fullName).join(", ") + (lost.length > 5 ? "…" : ""));
   if (made.sent.length) lines.push(t("unsure", { x: s.label, n: made.sent.length }));
-  else if (why) lines.push(why);
+  if (why && (!made.sent.length || !isConnected(settings.platform))) lines.push(why);
   if (!keptOk) lines.push(t("mineFull"));
   status(lines.join("\n"), lines.length > 1 || n < total ? "bad" : "calm");
 }
 
 // ---------------------------------------------------------------- Fichiers .m3u
-// Rend les lignes de la liste, avec false pour celles qui viennent de Spotify
+// Rend les lignes de la liste, avec, pour chacune, own : false si elle vient de Spotify ; name : le titre écrit avec un lien
 function parseM3U(text) {
-  const out = new Map(), add = (line, link) => { if (!out.has(line)) out.set(line, !SPOTIFY_LINK.test(link)); };
+  const out = new Map(), add = (line, link, name = "") => { if (!out.has(line)) out.set(line, { own: !SPOTIFY_LINK.test(link), name }); };
   let title = "";
   for (const raw of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const line = raw.trim();
     if (/^#EXTINF:/i.test(line)) { const comma = line.indexOf(","); title = comma < 0 ? "" : line.slice(comma + 1).trim(); continue; }
     if (!line || line.startsWith("#")) continue;
-    if (service().ref(line) && (direct() || !title)) add(line, line); // lien du service choisi : le plus précis, si l'app peut le lire
+    if (service().ref(line) && (direct() || !title)) add(line, line, title); // lien du service choisi : le plus précis, si l'app peut le lire
     else if (title) add(title, line);
     else if (isLink(line)) add(line, line);
     else {
@@ -1209,36 +1352,15 @@ async function openFile(file) {
   }
   const list = parseM3U(text);
   if (!list.size) { status(t("fileKo"), "bad"); return; }
-  if ($("tracks").value.trim() && !asks() && !confirm(t("replaceConfirm"))) return;
-  setList([...list.keys()], Object.fromEntries([...list].filter(([, own]) => !own)));
-  go("home");
-  if (!ownName()) setName(file.name.replace(/\.(m3u8?|txt)$/i, ""));
-  const done = t("fileOk", { n: list.size, f: file.name });
-  if (isConnected(settings.platform)) await checkTracks(done); else status(done); // sans compte, le bouton dit la suite
-}
-
-// Un nom donné par l'app (celui d'un fichier, d'une IA) laisse la place au suivant ; un nom tapé reste
-function setName(plName) {
-  save({ plName, autoName: plName });
-  $("plName").value = plName;
-}
-const ownName = () => settings.plName.trim() && settings.plName !== settings.autoName;
-
-// keep : la nouvelle liste prolonge l'ancienne
-function setList(list, aiLines = {}, aiSpares = [], keep = false) {
-  if (!keep && started()) setName(""); // le nom part avec la playlist
-  $("tracks").value = list.join("\n");
-  save({ tracks: $("tracks").value, aiLines, aiSpares, isList: true });
-  resetResults(keep);
-  if (!list.length && !ownName()) setName("");
-  renderCount();
+  newList([...list.keys()], { keepText: true, albumMode: false, name: file.name.replace(/\.(m3u8?|txt)$/i, ""), names: Object.fromEntries([...list].map(([line, { name }]) => [line, name])), aiLines: Object.fromEntries([...list].filter(([, { own }]) => !own).map(([line]) => [line, false])) });
+  showList(t("fileOk", { n: list.size, f: file.name }));
 }
 
 // Le champ de l'accueil prend une demande ou une liste. Une seule ligne sans « Artiste - Titre », ni lien, ni numéro : une
-// demande pour l'IA. Ce que l'app y a mis elle-même (un fichier, la réponse d'une IA) est toujours une liste.
+// demande pour l'IA.
 function asks() {
   const [line, ...others] = splitList($("tracks").value);
-  if (!line || others.length || settings.isList || cleanLine(line).includes(" - ") || isLink(line)) return false;
+  if (!onHome() || !line || others.length || cleanLine(line).includes(" - ") || isLink(line)) return false;
   const ref = service().ref(line);
   return !ref || !!ref.loose;
 }
@@ -1250,11 +1372,11 @@ function renderCount() {
   $("mine").classList.toggle("small", any); // sous un texte, il n'en reste que le bouton
   $("btnMineAll").textContent = any ? t("mine") : t("seeAll", { n: mineCount });
   $("tries").hidden = any || !$("mine").hidden;
-  // Sous une demande, ce qui est réglé se lit et se touche ; sous une liste, l'IA ne fait qu'ajouter
-  $("btnCount").hidden = !ask;
-  $("btnCount").firstElementChild.textContent = t(albumsWanted() ? "nAlbums" : "nTracks", { n: aiCount() });
+  // Sous une demande, ce qui est réglé se lit et se touche
+  for (const id of ["btnCount", "btnAi"]) $(id).hidden = !ask;
+  $("btnCount").firstElementChild.textContent = counted(aiCount());
   $("tracks").enterKeyHint = ask ? "go" : "enter";
-  $("btnAi").children[1].textContent = !ask ? t("addMore") : AI[src].name ? t(AI[src].name) : labelOf(src);
+  $("btnAi").children[1].textContent = AI[src].name ? t(AI[src].name) : labelOf(src);
   growField();
   renderBar();
 }
@@ -1302,15 +1424,13 @@ function send() {
   generate();
 }
 
-// Toute la liste : le lien des titres cochés, le texte de tous les autres
+// Toute la playlist, avant ou après la recherche, sans les titres éteints : le lien de ceux que le service a, le texte des autres
 async function exportFile() {
-  const s = service(), list = rows.length ? rows : splitList($("tracks").value).map(newRow);
-  const lines = list.flatMap(row => {
+  const s = service(), lines = rows.filter(r => !turnedOff(r)).flatMap(row => {
     const tracks = pickedTracks(row), ref = s.ref(row.input) || {}, link = isLink(row.input) ? row.input : ref.kind === "track" && s.trackUrl(ref.id);
     if (tracks.length && ref.kind !== "track") return tracks.flatMap(x => ["#EXTINF:-1," + fullName(x), s.trackUrl(x.id)]);
-    return link ? [link] : ["#EXTINF:-1," + cleanLine(row.input), cleanLine(row.input)];
+    return link ? [...(row.name ? ["#EXTINF:-1," + row.name] : []), link] : ["#EXTINF:-1," + cleanLine(row.input), cleanLine(row.input)];
   });
-  if (!lines.length) { status(t("empty"), "bad"); return; }
   const name = playlistName();
   const fileName = (name.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "playlist") + ".m3u";
   const file = new File(["#EXTM3U\n#PLAYLIST:" + name + "\n" + lines.join("\n") + "\n"], fileName, { type: "audio/x-mpegurl" });
@@ -1354,7 +1474,7 @@ const aiCount = () => Math.max(1, Math.round(Number(settings.aiCount)) || 30);
 // n : le nombre voulu ; withSpares : un peu plus, pour remplacer les titres que le service ne connaît pas
 function aiRequest() {
   const n = aiCount(), withSpares = n + Math.ceil(n / 5);
-  const albums = albumsWanted(), avoid = linesToKeep().map(forAi).filter(Boolean);
+  const albums = albumsWanted(), avoid = rows.map(r => forAi(r.input)).filter(Boolean);
   return { n, withSpares, avoid, prompt: settings.aiPrompt.trim(), system: (count, more = []) => {
     const known = [...avoid, ...more].join("\n").slice(-memory());
     return aiRules(count, albums) + (known && "\n\nAlready in the playlist, do not give them again:\n" + known);
@@ -1525,10 +1645,6 @@ const AI = {
 const aiStatus = (message, kind) => show($("aiStatus"), message, kind);
 const currentModel = () => (modelLists[settings.aiSource] || []).find(m => m.id === $("aiModel").value);
 
-const hasList = () => !!settings.tracks.trim() && !asks();
-const wantsAppend = () => $("aiAppend").checked && hasList();
-const linesToKeep = () => wantsAppend() ? settings.tracks.trim().split("\n") : [];
-
 // Un réglage : le panneau se ferme, et le bouton de l'accueil lance
 const onlySets = () => asks() && (settings.aiSource === "free" || $("aiDialog").dataset.part === "count");
 
@@ -1541,13 +1657,12 @@ function renderAi() {
   $("aiInfo").textContent = t("info" + src[0].toUpperCase() + src.slice(1));
   document.querySelectorAll("#aiDetails [data-src]").forEach(node => { node.hidden = node.dataset.src !== src; });
   $("btnOpenRouter").textContent = isConnected("openrouter") ? t("disconnect") : t("connect", { x: "OpenRouter" });
-  // La demande s'écrit à un seul endroit : sur l'accueil. Ici, seulement quand son champ tient déjà une liste
+  // La demande s'écrit à un seul endroit : sur l'accueil. Ici, seulement pour compléter la playlist ouverte
   const here = !asks();
   const { part } = $("aiDialog").dataset, count = part === "count";
-  $("aiTitle").textContent = t(count ? albumsWanted() ? "howManyAlbums" : "howMany" : part === "source" ? "whichAi" : !here && plan ? "askMine" : "aiTitle");
+  $("aiTitle").textContent = t(count ? albumsWanted() ? "howManyAlbums" : "howMany" : part === "source" ? "whichAi" : !here && plan ? "askMine" : rows.length ? "addMore" : "aiTitle");
   if (AI[src].paid) $("aiPaid").open = true;
   $("aiPrompt").hidden = !here;
-  $("aiAppendWrap").hidden = !hasList();
   renderAiCount();
   const usable = !plan && (!LOGIN[src] || isConnected(src));
   $("aiModelBox").hidden = !usable;
@@ -1626,14 +1741,13 @@ function renderEfforts() {
   renderCost();
 }
 
-// append : « Garder ma liste ». part : ce que montre le panneau quand la demande s'écrit sur l'accueil
-function openAi(append = true, part = "ask") {
+// part : ce que montre le panneau quand la demande s'écrit sur l'accueil. Sur une playlist, l'IA la complète.
+function openAi(part = "ask") {
   if (asks()) save({ aiPrompt: $("tracks").value.trim() });
   $("aiDialog").dataset.part = asks() ? part : "";
   $("aiPrompt").value = settings.aiPrompt;
   $("aiCount").value = aiCount();
   $("claudeKey").value = settings.claudeKey;
-  $("aiAppend").checked = append;
   $("aiAnswer").value = "";
   aiStatus("");
   showAi();
@@ -1655,24 +1769,28 @@ function showAi() {
   renderAi();
 }
 
-// Met les titres dans la liste, garde ceux de trop en réserve, et lance la recherche si le service est connecté
+// Les titres complètent la playlist ouverte, ou en font une neuve ; ceux de trop restent en réserve
 // problem : pourquoi il manque des titres. hold : la personne a touché « Arrêter », rien d'autre ne part
 function acceptAnswer({ name, lines }, n, bill = "", problem = "", hold = false) {
   if (!lines.length) return false;
-  const before = linesToKeep(), known = [...before, ...before.map(forAi)], found = lines.filter(l => !known.includes(l)), used = found.slice(0, n);
-  setList([...before, ...used], { ...(before.length ? settings.aiLines : {}), ...Object.fromEntries(used.map(l => [l, l])) }, found.slice(n), before.length > 0);
-  if (!started() && !ownName() && (!before.length || !settings.plName.trim())) setName(name); // une playlist à compléter a déjà son nom
+  const known = knownLines(), found = lines.filter(l => !known.includes(l)), used = found.slice(0, n);
+  const aiLines = Object.fromEntries(used.map(l => [l, l])), aiSpares = found.slice(n);
+  if (rows.length) {
+    rows.push(...used.map(newRow));
+    save({ aiLines: { ...settings.aiLines, ...aiLines }, aiSpares, plName: settings.plName.trim() ? settings.plName : name });
+    fillFields();
+    saveRows();
+  } else newList(used, { name, aiLines, aiSpares });
   $("aiDialog").close();
-  const intro = t("aiMade", { n: used.length }) + (bill && " " + bill) + (problem && "\n" + problem);
-  if (isConnected(settings.platform) && !hold) checkTracks(bill || problem ? intro : ""); // sans coût ni problème, la playlist parle d'elle-même
-  else { go("home"); status(intro, problem && "bad"); }
+  const intro = (used.length ? t("aiMade", { n: used.length }) : t("aiKnown")) + (bill && " " + bill) + (problem && "\n" + problem);
+  showList(used.length && !bill && !problem && isConnected(settings.platform) ? "" : intro, problem || !used.length ? "bad" : "", hold); // sans coût ni problème, la playlist parle d'elle-même
   return true;
 }
 
 // La recherche se passe sur l'écran de la playlist, le disque en marche. Un échec ramène d'où l'on vient, la demande intacte.
 let aiTurn = 0; // change quand le panneau se ferme : la demande qui attendait les modèles est abandonnée
 async function generate() {
-  const src = settings.aiSource, ask = aiRequest(), fromSheet = $("aiDialog").open, from = document.body.dataset.screen;
+  const src = settings.aiSource, ask = aiRequest(), fromSheet = $("aiDialog").open;
   if (src === "plan") {
     let text = $("aiAnswer").value;
     if (!text.trim()) text = await paste();
@@ -1692,12 +1810,11 @@ async function generate() {
   if (settings.aiSource !== src || !priced || (fromSheet && !$("aiDialog").open)) return;
   const model = currentModel();
   if (!model) return;
-  const effort = chosenEffort(model), keep = wantsAppend();
+  const effort = chosenEffort(model);
   aiAbort = new AbortController();
   $("aiDialog").close();
   setBusy("ai");
-  go("list");
-  if (!keep) { $("results").hidden = true; renderCover([]); }
+  go();
   status(t("thinking"));
   const all = { name: "", lines: [] }, sends = AI[src].paid ? sendsFor(ask.withSpares) : Infinity; // ce que le prix affiché compte
   let sent = 0, cost = null, failure = null, partial = "", before;
@@ -1724,11 +1841,9 @@ async function generate() {
   setBusy("");
   const stopped = !!failure && failure.name === "AbortError", cut = AI[src].paid && (stopped || !!partial && !!failure); // l'envoi coupé peut être facturé
   const bill = cost != null ? t(cut ? "costCut" : AI[src].exactCost ? "costReal" : "costAbout", { c: dollars(cost) }) : cut ? t("costMaybe") : "";
-  // Une demande menée au bout remplace la liste ; arrêtée, elle ne la remplace que si la personne le veut
-  const refused = stopped && !keep && hasList() && all.lines.length && !confirm(t("replaceConfirm"));
-  if (!refused && acceptAnswer(all, ask.n, bill, stopped ? t("stoppedAi") : failure ? failure.message : "", stopped)) return;
+  if (acceptAnswer(all, ask.n, bill, stopped ? t("stoppedAi") : failure ? failure.message : "", stopped)) return;
   const why = stopped ? bill : failure ? failure.message : t("aiEmpty");
-  go(from);
+  go();
   renderResults();
   status(fromSheet ? "" : why, "bad");
   if (fromSheet) { showAi(); aiStatus(why, "bad"); }
@@ -1748,7 +1863,7 @@ function withoutAsk(text) {
     if (start < 0) start = end;
     lines.splice(start, end - start + 1);
     if (lines[start] !== t("askAvoid")) continue;
-    const known = settings.tracks.split("\n").flatMap(l => [l.trim(), forAi(l).trim()]);
+    const known = knownLines();
     do lines.splice(start, 1); while (known.includes(lines[start]));
   }
   return lines.filter(l => !rules.includes(l)).join("\n");
@@ -1771,9 +1886,9 @@ function renderAccount() {
   const name = settings.platform, easy = oneTap(name);
   $("account").hidden = isConnected(name);
   $("accountOk").hidden = !isConnected(name);
-  $("accountOk").lastElementChild.textContent = t("connected", { x: service().label });
+  $("accountOk").lastElementChild.textContent = linkedTo(name);
   $("btnAccount").lastElementChild.textContent = t("connect", { x: service().label });
-  $("accountText").textContent = easy ? t("loginNote", { x: LOGIN[name].site }) : LOGIN[name].note ? t(LOGIN[name].note) : "";
+  $("accountText").textContent = easy ? t("loginNote", { x: LOGIN[name].site }) : LOGIN[name].note ? t(LOGIN[name].note, { x: t("connect", { x: service().label }) }) : "";
   document.querySelectorAll("[data-account]").forEach(box => {
     box.checked = isConnected(box.dataset.account);
     box.closest(".opt").querySelector("small").textContent = t(box.checked ? "accountOn" : "accountOff");
@@ -1783,12 +1898,14 @@ function renderAccount() {
   const ready = p => !LOGIN[p].ownId || direct(p) || settings.platform === p;
   document.querySelectorAll(".tab, [data-account]").forEach(node => { (node.closest(".opt") || node).hidden = !ready(node.dataset.p || node.dataset.account); });
   const tabs = choices($("services"));
-  $("services").style.setProperty("--n", tabs.length);
+  $("services").style.setProperty("--n", $("services").dataset.n = tabs.length);
   $("services").style.setProperty("--at", tabs.findIndex(tab => tab.dataset.p === settings.platform));
   renderBar(); // son bouton attend la connexion
 }
 
-function render() {
+function render() { renderResults(); renderPage(); }
+// Tout sauf les lignes
+function renderPage() {
   document.documentElement.lang = settings.lang.toLowerCase();
   document.querySelectorAll("[data-t]").forEach(node => { node.textContent = neat(t(node.dataset.t, { x: node.dataset.x })); });
   document.querySelectorAll("[data-label]").forEach(node => { node.setAttribute("aria-label", t(node.dataset.label)); if (node.tagName === "BUTTON") node.title = t(node.dataset.label); });
@@ -1796,12 +1913,18 @@ function render() {
   document.querySelectorAll(".pageUrl").forEach(node => { node.textContent = pageUrl(); });
   $("lang").value = settings.lang;
   $("albumWrap").hidden = !service().albums;
-  $("tracks").placeholder = t(albumsWanted() ? "hintAlbum" : "hint");
+  $("tracks").placeholder = t("hint");
   $("aiPrompt").placeholder = t("aiHint");
   $("plName").placeholder = t("plDefault");
   renderAccount();
-  renderResults();
   renderMine();
+  renderCount();
+}
+
+// Le mode album vaut pour le texte écrit et la playlist qui en sort
+function pickAlbums(textAlbums) {
+  save({ textAlbums });
+  fillFields();
   renderCount();
 }
 
@@ -1809,7 +1932,7 @@ function render() {
 function fillFields() {
   $("plName").value = settings.plName;
   $("tracks").value = settings.tracks;
-  $("albumMode").checked = settings.albumMode;
+  $("albumMode").checked = settings.textAlbums;
 }
 
 // ---------------------------------------------------------------- Relier un service sans bouton de connexion
@@ -1819,10 +1942,62 @@ function fillFields() {
 // rien à un serveur.
 const QOBUZ = "https://play.qobuz.com";
 const qobuzLink = () => pageUrl() + "#qobuz=" + encodeURIComponent(settings.qToken) + (settings.qAppId === DEFAULTS.qAppId ? "" : "&app=" + encodeURIComponent(settings.qAppId));
-const quoted = key => t(key).replace(/'/g, "\\'");
-const bookmark = () => "javascript:" + encodeURI(`(()=>{const q='${QOBUZ}',a='${pageUrl()}',o='${location.origin}';let s,w;if(location.origin!==q){open(q+'/discover')||(location.href=q+'/discover');return}`
+const quoted = (key, vars) => t(key, vars).replace(/'/g, "\\'");
+const bookmark = () => "javascript:" + encodeURI(`(()=>{const q='${QOBUZ}',a=${JSON.stringify(pageUrl())},o='${location.origin}';let s,w;if(location.origin!==q){open(q+'/discover')||(location.href=q+'/discover');return}`
   + `try{s=JSON.parse(localStorage.getItem('localuser'))}catch(e){}if(!s||!s.token){alert('${quoted("qobuzFirst")}');location.href='https://www.qobuz.com/signin/oauth?ext_app_id=${DEFAULTS.qAppId}&redirect_url='+encodeURIComponent(q+'/discover');return}`
-  + `w=open(a);if(!w){alert('${quoted("popup")}');return}onmessage=e=>{if(e.source===w&&e.origin===o){onmessage=null;w.postMessage({qobuz:s.token},o)}}})()`);
+  + `w=open(a);if(!w){alert('${quoted("popup", { x: "play.qobuz.com" })}');return}onmessage=e=>{if(e.source===w&&e.origin===o){onmessage=null;w.postMessage({qobuz:s.token},o)}}})()`);
+
+// Celui de Deezer. Il ne relaie que les gestes de playlist de l'app, et n'écoute qu'elle ; le jeton que Deezer demande avec chaque
+// geste reste sur sa page. Rappelé toutes les secondes et demie, il retrouve l'app rechargée. Le changer oblige chacun à le glisser à
+// nouveau : tout ce qui peut se décider dans l'app s'y décide.
+const deezerBookmark = () => "javascript:" + encodeURI(`(()=>{const D='${DEEZER}',A=${JSON.stringify(pageUrl())},O='${location.origin}',I='m3uPont';if(location.origin!==D){open(D+'/',I);return}if(window.m3uEnd)m3uEnd();`
+  + `const OK=/^(search\\.music|song\\.getListByAlbum|deezer\\.pagePlaylist|playlist\\.(create|addSongs|deleteSongs|update|delete))$/;let j='',app=opener,met,beat,bar;`
+  + `const gw=async(m,p)=>{const r=await fetch(D+'/ajax/gw-light.php?input=3&api_version=1.0&cid=1&method='+m+'&api_token='+encodeURIComponent(j),{method:'POST',credentials:'include',body:JSON.stringify(p||{})});return{s:r.status,b:await r.json()}},`
+  + `me=async()=>{j='';const{b:{results:r}}=await gw('deezer.getUserData');j=r.checkForm;return +r.USER.USER_ID},`
+  + `say=x=>{if(app)app.postMessage(x,O)},bye=()=>say({deezer:'fin'}),`
+  + `hear=async e=>{if(e.source!==app||e.origin!==O)return;const{n,m,p}=e.data;if(m==='fin')return m3uEnd();`
+  + `if(m==='bonjour'){if(!met)app.focus();met=1;bar=bar||document.body.appendChild(document.createElement('div'));bar.id=I;bar.textContent=p;bar.style.cssText='position:fixed;z-index:2147483647;top:12px;left:50%;transform:translateX(-50%);max-width:80vw;padding:12px 20px;border-radius:24px;background:rgb(20,20,20);color:rgb(255,255,255);font:600 15px system-ui;box-shadow:0 4px 24px rgba(0,0,0,.5)';return}`
+  + `if(!OK.test(m))return;try{let r=await gw(m,p);if((r.b.error||{}).VALID_TOKEN_REQUIRED)r=await me()?await gw(m,p):{s:401};say({n,...r})}catch(x){say({n,s:0})}};`
+  + `window.m3uEnd=()=>{clearInterval(beat);removeEventListener('message',hear);removeEventListener('pagehide',bye);if(bar)bar.remove();window.m3uEnd=0};`
+  + `me().then(id=>{if(!id){alert('${quoted("deezerFirst")}');location.href='https://account.deezer.com/login/';return}`
+  + `const go=()=>{app=open(A);if(!app)alert('${quoted("popup", { x: "www.deezer.com" })}')},hi=()=>say({deezer:'pret',first:!met});if(!app)go();else setTimeout(()=>{if(!met)go()},1500);`
+  + `addEventListener('message',hear);addEventListener('pagehide',bye);beat=setInterval(hi,1500);hi()},()=>alert('${quoted("deezerOdd")}'))})()`);
+const openDeezer = () => open(DEEZER + "/", "m3uPont"); // toujours le même onglet, qui garde le lien avec celui-ci
+
+function hearDeezer({ source, data }) {
+  if (data.deezer === "pret") meetDeezer(source, data.first);
+  else if (!bridge || source !== bridge.page) return;
+  else if (data.deezer === "fin") loseDeezer();
+  else if (bridge.waiting.has(data.n)) bridge.waiting.get(data.n).done(data);
+}
+// first : la personne vient de cliquer le favori ; sinon, c'est l'app qui s'est rechargée
+function meetDeezer(page, first) {
+  const hello = () => page.postMessage({ m: "bonjour", p: t("deezerStay") }, DEEZER);
+  if (isConnected("deezer") && (page === bridge.page || busy)) {
+    if (first && page === bridge.page) hello(); // le favori cliqué deux fois : sans réponse, il ouvrirait une seconde app
+    return;
+  }
+  leaveDeezer();
+  bridge = { page, waiting: new Map(), watch: setInterval(() => page.closed && loseDeezer(), 1000) }; // fermé, il ne dit pas toujours adieu
+  hello();
+  if (!first) { renderAccount(); return; }
+  save({ dzReady: true });
+  arrived("deezer");
+}
+function leaveDeezer() {
+  if (!bridge) return;
+  const { page, waiting, watch } = bridge;
+  bridge = null;
+  clearInterval(watch);
+  page.postMessage({ m: "fin" }, DEEZER);
+  for (const { fail } of waiting.values()) fail();
+}
+// Son onglet s'est fermé, rechargé, ou ne répond plus
+function loseDeezer() {
+  leaveDeezer();
+  renderAccount();
+  if (!busy && settings.platform === "deezer" && (!started() || changed())) status(t("deezerGone"), "bad"); // tout est envoyé : rien à refaire
+}
 
 // Un compte refusé en plein travail : Spotify et Google se reconnectent d'un bouton, le panneau s'ouvre pour les autres
 const relink = failure => { if (failure && failure.code === 401 && !oneTap(settings.platform)) openLink(settings.platform, failure.message, "check"); };
@@ -1841,11 +2016,17 @@ function openLink(name, why = "", next = "") {
   $("googleKey").open = !!settings.ytClientId;
   if (on && name === "qobuz") drawQr();
   $("btnCopyLink").textContent = t("copyLink");
-  $("qobuzDrag").textContent = neat(dragText());
-  $("qobuzBack").textContent = neat(t("qobuzBack", { x: t("connect", { x: "Qobuz" }) }));
+  for (const p of ["qobuz", "deezer"]) {
+    $(p + "Drag").textContent = neat(dragText());
+    $(p + "Back").textContent = neat(t(p + "Back", { x: t("connect", { x: SERVICES[p].label }) }));
+  }
   $("appIdBox").hidden = settings.qAppId === DEFAULTS.qAppId;
   $("qAppId").value = settings.qAppId;
   $("bookmark").href = bookmark();
+  $("bookmarkDeezer").href = deezerBookmark();
+  $("deezerFirst").hidden = settings.dzReady;
+  $("deezerCarry").hidden = !rows.length;
+  $("btnLostBookmark").hidden = !settings.dzReady;
   $("qToken").value = "";
   $("qToken").placeholder = t("qobuzHere");
   $("ytClientId").value = settings.ytClientId;
@@ -1889,13 +2070,18 @@ async function takeQobuz(token, appId = DEFAULTS.qAppId) {
     show($("keyStatus"), t(refused ? "qobuzBad" : "qobuzDown"), "bad");
     return;
   }
+  save({ qToken: token, qAppId: appId });
+  arrived("qobuz");
+}
+
+// Un compte relié sans quitter l'app, ou par un favori : elle montre ce service, sauf au milieu d'un travail, et ce qui l'attendait repart
+function arrived(name) {
   const pending = disk.read(PENDING_KEY) || {};
   disk.remove(PENDING_KEY);
-  save({ qToken: token, qAppId: appId });
   $("linkDialog").close();
-  if (settings.platform !== "qobuz" && !rows.length && !busy && !started()) { save({ platform: "qobuz" }); resetResults(); }
-  render();
-  linked("qobuz", pending.name === "qobuz" && pending.next);
+  if (settings.platform !== name && !rows.length && !busy) save({ platform: name });
+  renderPage();
+  linked(name, pending.name === name && pending.next);
 }
 
 // N'importe qui peut fabriquer une adresse « #qobuz= » avec son propre compte, où iraient les playlists d'un autre :
@@ -1909,6 +2095,7 @@ function receiveQobuz() {
 }
 function askOpener() {
   addEventListener("message", e => {
+    if (e.origin === DEEZER && e.data) hearDeezer(e);
     if (e.origin !== QOBUZ || !e.data || !e.data.qobuz) return;
     if (isQobuzToken(e.data.qobuz)) takeQobuz(e.data.qobuz); else openLink("qobuz", t("qobuzOdd"));
   });
@@ -1925,25 +2112,26 @@ function openSettings() {
   $("boxSpotifyId").hidden = !!SPOTIFY_CLIENT_ID;
   $("btnGoogleId").hidden = !!GOOGLE_CLIENT_ID;
   $("spClientId").value = settings.spClientId;
-  $("btnExportList").hidden = !hasList(); // une liste s'exporte aussi sans compte ni recherche
   openPanel("settingsDialog");
   renderAccount();
 }
 
 function wipe() {
   if (!confirm(t("wipeConfirm"))) return;
+  leaveDeezer();
+  newList([]);
   const lang = settings.lang;
   qobuzTurn++;
   $("btnQobuz").disabled = false;
+  disk.remove(SETTINGS_KEY); // d'abord : un autre onglet ouvert cesse alors d'écrire
   disk.keys("m3u_").forEach(k => disk.remove(k));
   try { sessionStorage.clear(); } catch { /* stockage bloqué */ }
   Object.assign(settings, DEFAULTS, { lang, aiModels: {}, aiEfforts: {} });
   delete modelLists.claude;
   searchCache.clear(); openedAlbums.clear(); cacheChanged = false;
   fillFields();
-  resetResults();
   $("settingsDialog").close();
-  go("home");
+  go();
   render();
   status(t("wiped"));
 }
@@ -1955,17 +2143,15 @@ function start() {
     settings.lang = I18N[wanted] ? wanted : "FR";
   }
   if (!SERVICES[settings.platform]) settings.platform = "spotify";
-  fillFields();
 
   const on = (id, event, fn) => $(id).addEventListener(event, fn);
   // Un bouton touché ne ferme pas le clavier : la page se remettrait en place, et le bouton partirait de sous le doigt
-  addEventListener("mousedown", e => { if (document.activeElement === $("tracks") && e.target.closest("button")) e.preventDefault(); });
+  addEventListener("mousedown", e => { if (document.activeElement === $("tracks") && e.target.closest("button, .wish label")) e.preventDefault(); });
   on("lang", "change", e => { save({ lang: e.target.value }); status(""); render(); });
   document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => {
-    if (tab.dataset.p === settings.platform) return; // une playlist déjà créée reste dans « Mes playlists »
-    save({ platform: tab.dataset.p }); resetResults(); findKept(); status(""); fillFields(); render();
+    if (tab.dataset.p !== settings.platform) switchTo(tab.dataset.p);
   }));
-  on("btnAccount", "click", () => connect(settings.platform, hasList() ? "check" : "")); // la recherche part seule au retour
+  on("btnAccount", "click", () => connect(settings.platform, $("tracks").value.trim() && !asks() ? "check" : "")); // la recherche part seule au retour
   document.querySelectorAll("[data-account]").forEach(box => box.addEventListener("change", () => {
     const name = box.dataset.account;
     if (!box.checked) {
@@ -1975,46 +2161,47 @@ function start() {
     $("settingsDialog").close(); // « close » redessine tout : l'interrupteur s'allumera une fois le compte relié
     connect(name);
   }));
-  on("plName", "input", e => { save({ plName: e.target.value }); renderBar(); });
+  on("plName", "input", e => { save({ plName: e.target.value }); renderBar(); saveSoon(); });
   on("plName", "change", saveRows);
   on("plName", "keydown", e => { if (e.key === "Enter") e.target.blur(); });
   on("tracks", "input", e => {
-    save({ tracks: e.target.value, isList: false });
-    resetResults(true);
+    save({ tracks: e.target.value });
     status("");
-    if (!e.target.value.trim() && !ownName()) setName("");
-    renderCount();
+    if (!e.target.value.trim()) pickAlbums(false); else renderCount();
     showCaret();
   });
   on("tracks", "keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !busy && (asks() || e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
+  const write = text => { $("tracks").value = text; $("tracks").dispatchEvent(new Event("input")); }; // comme si la personne l'avait tapé
   document.querySelectorAll("#tries button").forEach((button, i) => {
-    button.addEventListener("click", () => { showSleeve(i); $("tracks").value = button.textContent; $("tracks").dispatchEvent(new Event("input")); });
+    button.addEventListener("click", () => { showSleeve(i); write(button.textContent); });
   });
-  on("btnEdit", "click", () => { status(""); go("home"); });
-  on("albumMode", "change", e => {
-    save({ albumMode: e.target.checked }); resetResults(); findKept(); status(""); go("home"); fillFields(); render();
-  });
+  on("btnEdit", "click", leave);
+  on("albumMode", "change", e => pickAlbums(e.target.checked));
   on("btnFile", "click", () => $("file").click());
   on("file", "change", async e => { const file = e.target.files[0]; await openFile(file); e.target.value = ""; });
   // Sur ordinateur, un .m3u se glisse aussi sur la page
   const dropped = e => { const file = e.dataTransfer.types.includes("Files"); if (file) e.preventDefault(); return file; };
   addEventListener("dragover", dropped);
   addEventListener("drop", e => { if (dropped(e) && !busy) openFile(e.dataTransfer.files[0]); });
-  on("btnClear", "click", () => { if (asks() || isKept() || confirm(t("clearConfirm"))) { setList([]); status(""); scrollTo(0, 0); $("tracks").focus(); } });
+  on("btnClear", "click", () => {
+    if (!asks() && !confirm(t("clearConfirm"))) return;
+    write("");
+    scrollTo(0, 0);
+    $("tracks").focus();
+  });
   on("btnCheck", "click", () => { if (onHome()) send(); else checkTracks(); });
   on("btnStop", "click", () => { // « Arrêter » prend la place du bouton touché : un double appui n'arrête rien
     if (Date.now() - busySince < 600) return;
     if (aiAbort) aiAbort.abort(); else stopAsked = true;
   });
-  on("btnNew", "click", () => { setList([]); status(""); go("home"); });
-  for (const id of ["btnMine", "btnMineAll"]) on(id, "click", () => { renderMine(true); openPanel("mineDialog"); });
+  on("btnNew", "click", leave);
+  on("btnMineAll", "click", () => { renderMine(true); openPanel("mineDialog"); });
   on("btnCreate", "click", createPlaylist);
-  on("btnExportList", "click", exportFile);
+  on("btnExport", "click", exportFile);
 
-  on("btnCount", "click", () => openAi(true, "count"));
-  on("btnAi", "click", () => openAi(true, "source"));
+  on("btnCount", "click", () => openAi("count"));
+  on("btnAi", "click", () => openAi("source"));
   on("aiPrompt", "input", e => { save({ aiPrompt: e.target.value }); aiStatus(""); renderCost(); });
-  on("aiAppend", "change", renderCost);
   on("aiCount", "click", e => e.target.select()); // le nombre tapé remplace l'ancien ; au « focus », Safari défait la sélection
   for (const id of ["aiCount", "aiSlider"]) {
     on(id, "input", e => { settings.aiCount = e.target.value; if (id === "aiSlider") $("aiCount").value = aiCount(); renderAiCount(); renderCost(); });
@@ -2031,11 +2218,13 @@ function start() {
   on("claudeKey", "keydown", e => { if (e.key === "Enter") e.target.blur(); });
   on("claudeKey", "paste", e => setTimeout(() => e.target.blur()));
   on("btnClaude", "click", tryClaude);
-  on("btnOpenRouter", "click", () => { if (isConnected("openrouter")) { logout("openrouter"); renderAi(); } else login("openrouter", wantsAppend() ? "append" : "ai"); });
+  on("btnOpenRouter", "click", () => { if (isConnected("openrouter")) { logout("openrouter"); renderAi(); } else login("openrouter", "ai"); });
   document.querySelectorAll("#aiPlanBox a").forEach(a => a.addEventListener("click", openWithPlan));
   on("btnAiGo", "click", () => { if (onlySets()) $("aiDialog").close(); else generate(); }); // un réglage : le bouton de l'accueil lance
 
-  on("bookmark", "click", e => { e.preventDefault(); show($("linkStatus"), dragText()); }); // il se glisse dans les favoris, et ne sert que sur le site de Qobuz
+  for (const id of ["bookmark", "bookmarkDeezer"]) on(id, "click", e => { e.preventDefault(); show($("linkStatus"), dragText()); }); // il se glisse dans les favoris, et ne sert que sur le site du service
+  on("openDeezer", "click", openDeezer);
+  on("btnLostBookmark", "click", e => { $("deezerFirst").hidden = false; e.currentTarget.hidden = true; });
   // Un seul bouton : champ vide, il prend ce qui est copié ; collée au champ, la clé part toute seule
   const linkQobuz = async () => {
     const { token, appId = $("qAppId").value.trim() || DEFAULTS.qAppId } = qobuzIn($("qToken").value.trim() || await paste());
@@ -2049,11 +2238,16 @@ function start() {
   addEventListener("hashchange", () => { receiveQobuz(); trail(); });
   // Un autre onglet a relié Qobuz, saisi une clé ou tout effacé : celui-ci suit, au lieu de remettre l'ancien à son prochain réglage
   addEventListener("storage", e => {
-    if (e.key !== SETTINGS_KEY) return;
     const now = disk.read(SETTINGS_KEY);
+    if (now && e.key && e.key.startsWith(KEPT_KEY)) {
+      if (!rows.length) { renderMine(); renderCount(); }
+      else if (e.key === settings.current && !busy) follow(e.newValue && disk.read(e.key));
+    }
+    if (e.key !== SETTINGS_KEY) return;
     if (!now || !e.newValue) { // tout effacé : cet onglet n'écrit plus rien, même au milieu d'une recherche, et repart de zéro
       disk.write = () => true;
-      for (const key of [WORK_KEY, CACHE_KEY]) disk.remove(key);
+      leaveDeezer();
+      for (const key of [settings.current, CACHE_KEY]) disk.remove(key);
       location.reload();
       return;
     }
@@ -2084,8 +2278,8 @@ function start() {
   addEventListener("pagehide", () => { if (saving || cacheChanged) saveWork(); });
   on("btnWipe", "click", wipe);
 
-  restoreWork();
-  if (rows.length > unsearched()) document.body.dataset.screen = "list";
+  restore();
+  document.body.dataset.screen = screenNow();
   render();
   const asked = [...document.querySelectorAll("#tries button")].findIndex(button => button.textContent === $("tracks").value); // au retour d'une connexion, la même pochette
   showSleeve(asked < 0 ? front : asked);

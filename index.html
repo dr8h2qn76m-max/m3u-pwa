@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="M3U Importer">
 <meta name="theme-color" content="#000000">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.scdn.co https://*.spotifycdn.com https://static.qobuz.com https://i.ytimg.com; connect-src 'self' https://multim3uimporter.ce-b57.workers.dev https://api.spotify.com https://accounts.spotify.com https://www.googleapis.com https://openrouter.ai https://api.anthropic.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.scdn.co https://*.spotifycdn.com https://static.qobuz.com https://i.ytimg.com https://cdn-images.dzcdn.net; connect-src 'self' https://multim3uimporter.ce-b57.workers.dev https://api.spotify.com https://accounts.spotify.com https://www.googleapis.com https://openrouter.ai https://api.anthropic.com; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>M3U Multi-Importer</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
@@ -63,12 +63,13 @@
   .seg:active, .seg.drag { --p: 1; } .seg.drag { transition: --p .3s var(--soft); }
   .seg button { position: relative; z-index: 1; font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: var(--dim); transition: color .25s; }
   .seg button[aria-pressed="true"] { color: #fff; }
+  @media (max-width: 480px) { [data-screen="list"] .seg[data-n="4"] + #btnSettings { display: none; } } /* quatre services et la flèche prennent toute la largeur : les réglages attendent sur l'accueil */
+  @media (max-width: 340px) { .seg button { font-size: 13px; } }
   .lens { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / var(--n)); border-radius: 20px; pointer-events: none; background: rgba(255,255,255,calc(.18 - var(--p) * .08)); transform: translateX(calc(var(--x) * 100%)) scale(calc(1 + var(--p) * .08), calc(1 + var(--p) * .2)); box-shadow: 0 calc(var(--p) * 8px) calc(var(--p) * 20px) rgba(0,0,0,.35); }
   .lens::before { opacity: calc(.35 + var(--p) * .65); }
 
   /* La page, une seule colonne : la barre du haut, la pochette, le champ ou les titres, la capsule. Tout défile ensemble */
   .top { position: relative; z-index: 5; flex: none; width: calc(100% - 2 * var(--edge)); max-width: 1080px; margin: calc(env(safe-area-inset-top) + 10px) auto 0; display: flex; justify-content: center; gap: 10px; }
-  .gap { flex: 1; }
   main { position: relative; z-index: 1; flex: 1 0 auto; width: 100%; max-width: 640px; margin: 0 auto; padding: 26px 20px 24px; display: flex; flex-direction: column; }
   #halo { position: absolute; z-index: 0; inset: 0 0 auto; height: min(620px, 100dvh); pointer-events: none; opacity: .62; transition: --h1 1.4s, --h2 1.4s, --h3 1.4s; background: radial-gradient(80% 62% at 12% 6%, var(--h1), transparent 72%), radial-gradient(80% 60% at 92% 0%, var(--h2), transparent 70%), radial-gradient(90% 52% at 60% 46%, var(--h3), transparent 74%); -webkit-mask: linear-gradient(#000 20%, transparent); mask: linear-gradient(#000 20%, transparent); }
   [data-screen="home"] #halo { opacity: .3; }
@@ -99,7 +100,7 @@
   #tracks, .twin { width: calc(100% + 8px); margin-left: -8px; padding-left: 8px; } #tracks:placeholder-shown:not(:focus) { background: linear-gradient(#fff, #fff) no-repeat 0 .1em / 3px .95em; animation: caret 1.1s steps(1) infinite; } @keyframes caret { 50% { background-size: 0 0; } }
   #tracks, .twin { font-weight: 680; font-size: 34px; line-height: 1.1; letter-spacing: -.034em; caret-color: #fff; }
   #tracks.lines, .twin.lines { font-weight: 450; font-size: 17px; line-height: 1.6; letter-spacing: -.01em; }
-  .wish { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; } .wish .pill { min-height: 44px; border-radius: 22px; gap: 6px; font-size: 16px; } .wish b { font-weight: 500; } .wish svg { width: 16px; height: 16px; opacity: .7; }
+  .wish { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; } .wish .pill { min-height: 44px; border-radius: 22px; gap: 6px; font-size: 16px; } .wish b { font-weight: 500; } .wish svg { width: 16px; height: 16px; opacity: .7; } #albumWrap { gap: 10px; padding-right: 8px; cursor: pointer; }
   .account { margin-top: 18px; } #btnAccount { width: 100%; max-width: 420px; min-height: 54px; border-radius: 27px; font-size: 18px; }
   main:has(#tracks.lines) .account { order: -1; margin: 4px 0 22px; } /* sous une longue liste, il ne se verrait plus */
   .linked { display: flex; align-items: center; gap: 8px; margin-top: 18px; font-size: 15px; color: var(--dim); } .linked svg { width: 18px; height: 18px; color: var(--ok); }
@@ -110,7 +111,6 @@
   .mine li { display: flex; align-items: center; gap: 8px; } .kept { flex: 1; display: flex; align-items: center; gap: 14px; padding: 6px 0; text-align: left; } .kept > span { flex: 1; }
   .kept b, .kept small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .kept b { font-weight: 550; font-size: 17px; letter-spacing: -.015em; } .kept small { font-size: 14px; color: var(--dim); } .kept :is(img, .drawn) { width: 46px; height: 46px; flex: none; border-radius: 4px; object-fit: cover; background: #242427; }
   .forget { width: 44px; height: 44px; color: var(--dim); } #btnMineAll { margin-top: 8px; } .mine.small > :is(h2, ul) { display: none; }
-  .top .pill { min-height: 48px; border-radius: 24px; padding: 6px 18px; position: relative; }
   @media (pointer: coarse) { /* le clavier prend la moitié de l'écran */
     [data-screen="home"] main:has(#tracks:focus) .stage { flex: 0 0 0px; transition: none; } [data-screen="home"] main:has(#tracks:focus) .cover { opacity: 0; } main:has(#tracks:focus) :is(.try, .mine, .account p, .linked) { display: none; }
     main:has(#tracks:focus:not(:placeholder-shown, .lines)) .account { display: none; } } /* il revient quand le clavier se ferme */
@@ -123,6 +123,7 @@
   /* La playlist */
   #plName { width: 100%; text-align: center; font-weight: 680; font-size: 30px; line-height: 1.15; letter-spacing: -.035em; text-overflow: ellipsis; }
   #summary { text-align: center; color: var(--dim); font-size: 15px; margin: 4px 0 18px; min-height: 20px; }
+  #btnExport { display: flex; gap: 8px; min-height: 40px; border-radius: 20px; margin: -6px auto 18px; } #btnExport svg { width: 18px; height: 18px; }
   #summary.done { color: var(--ok); } #summary.todo { color: #fff; }
   :is(.mine, .results) h2 { font-size: 20px; font-weight: 650; letter-spacing: -.025em; } .results h2 { margin: 22px 0 4px; } .results h2 small { display: block; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
   .results ul { list-style: none; padding: 0; }
@@ -132,6 +133,7 @@
   .results li > img, .blank { width: 54px; height: 54px; border-radius: 4px; object-fit: cover; flex: none; background: #242427; transition: opacity .3s, filter .3s; }
   .results b, .results .by { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .3s; }
   .results b { font-weight: 550; font-size: 17px; letter-spacing: -.015em; }
+  .face { display: block; width: 100%; text-align: left; }
   .results li small { display: block; font-size: 14px; color: var(--dim); }
   .results li small.tag { overflow-wrap: anywhere; margin-top: 2px; } .results .check-row .tag, .results .refused .tag { color: var(--warn); }
   .results li.off:not(.check-row) :is(b, .by) { color: var(--faint); } .results li.off:not(.check-row) > img { opacity: .35; filter: grayscale(1); }
@@ -171,7 +173,6 @@
   dialog h2 { font-size: 26px; font-weight: 680; letter-spacing: -.03em; line-height: 1.1; }
   dialog h3 { font-size: 15px; font-weight: 600; margin: 22px 0 2px; }
   .opt { display: flex; align-items: center; gap: 16px; min-height: 60px; padding: 6px 0; font-size: 17px; letter-spacing: -.01em; } .opt > span, .opt > label { flex: 1; } .opt small { display: block; font-size: 14px; letter-spacing: 0; color: var(--dim); }
-  button.opt { width: 100%; text-align: left; } .opt svg { margin-right: 18px; }
   .opt .field { width: auto; } .opt.tall { flex-wrap: wrap; gap: 4px 16px; } #aiCount { width: 96px; min-height: 44px; font-size: 20px; font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--dim); text-align: center; font-variant-numeric: tabular-nums; -moz-appearance: textfield; appearance: textfield; } #aiCount::-webkit-inner-spin-button { display: none; }
   .info.warn { flex: 1 1 100%; margin: 0; color: var(--warn); white-space: pre-line; }
   .info { font-size: 14px; color: var(--dim); margin: 8px 0; } .info a, .steps a { color: #fff; }
@@ -215,14 +216,15 @@
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; } }
   @media (prefers-reduced-transparency: reduce) { .glass, dialog { background: #232326; -webkit-backdrop-filter: none; backdrop-filter: none; } }
   #qr { width: min(100%, 280px); margin: 14px auto 18px; padding: 14px; border-radius: 18px; background: #fff; } #qr svg { width: 100%; height: auto; stroke: none; fill: #000; }
-  .steps #bookmark { gap: 4px; min-height: 44px; padding: 6px 20px 6px 12px; border-radius: 22px; background: #fff; color: #000; font-weight: 600; cursor: grab; } #bookmark:active { cursor: grabbing; }
+  .steps .bookmark { gap: 4px; min-height: 44px; padding: 6px 20px 6px 12px; border-radius: 22px; background: #fff; color: #000; font-weight: 600; cursor: grab; } .bookmark:active { cursor: grabbing; }
   .by-touch { display: none; } @media (hover: none), (pointer: coarse) { .by-mouse { display: none; } .by-touch { display: block; } }
   #linkDialog .go { margin: 10px 0 6px; } #linkDialog :has(> .field:placeholder-shown) > .go, #qobuzOff:has(#qToken:not(:placeholder-shown)) #bookmark { background: rgba(255,255,255,.16); color: #fff; } #linkStatus { padding: 0 0 10px; } #keyStatus { padding: 4px 0 8px; }
 </style>
 </head>
 <body data-screen="home">
   <svg hidden aria-hidden="true">
-    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 18v-6M9.5 14.5 12 12l2.5 2.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 18V6.5a1.5 1.5 0 0 1 1.5-1.5H9l2.2 2.5h7.3A1.5 1.5 0 0 1 20 9v1.5M3 18l2.6-6.4a1.5 1.5 0 0 1 1.4-1h13.2a1 1 0 0 1 .9 1.3L19 18.2a1.5 1.5 0 0 1-1.4 1H4.2A1.2 1.2 0 0 1 3 18z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5.5 4H16l4 4v10.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4zM8 4v4.5h6.5V4M7.5 20v-6.5h9V20"/></symbol>
     <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
     <symbol id="i-ok" viewBox="0 0 24 24"><path stroke-width="2.4" d="m5.5 12.5 4.2 4.2L18.5 7.5"/></symbol>
@@ -231,7 +233,6 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path stroke-width="2.2" d="m14.5 5-7 7 7 7"/></symbol>
     <symbol id="i-grip" viewBox="0 0 24 24"><path stroke-width="3.4" d="M9 6h0M9 12h0M9 18h0M15 6h0M15 12h0M15 18h0"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3A4.5 4.5 0 0 0 13 4.6l-1.3 1.3M14 10a4.5 4.5 0 0 0-6.4 0l-3 3A4.5 4.5 0 0 0 11 19.4l1.3-1.3"/></symbol>
-    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 7.5 12 3.5l4 4M7 11H5.5v9h13v-9H17"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path stroke-width="2.4" d="m7 10 5 5 5-5"/></symbol>
     <symbol id="p-waves" viewBox="0 0 200 200"><path class="pa" d="M0 0h200v200H0z"/><path class="sc" stroke-width="3" d="M0 40C50 10 90 80 200 26M0 51C50 23 90 86 200 39M0 62C50 36 90 92 200 52M0 73C50 49 90 98 200 65M0 84C50 62 90 104 200 78M0 95C50 75 90 110 200 91M0 106C50 88 90 116 200 104M0 117C50 101 90 122 200 117M0 128C50 114 90 128 200 130M0 139C50 127 90 134 200 143M0 150C50 140 90 140 200 156M0 161C50 153 90 146 200 169M0 172C50 166 90 152 200 182"/><path class="pb" d="M0 168h200v32H0z"/></symbol>
     <symbol id="p-rings" viewBox="0 0 200 200"><path class="pa" d="M0 0h200v200H0z"/><circle class="pb" cx="100" cy="100" r="78"/><circle class="pc" cx="100" cy="100" r="50"/><circle class="pa" cx="100" cy="100" r="22"/></symbol>
@@ -245,15 +246,14 @@
   <div id="halo" aria-hidden="true"></div>
 
   <header class="top">
-    <button id="btnEdit" class="round glass press on-list" data-lock type="button" data-label="editList"><svg><use href="#i-back"/></svg></button>
-    <span class="gap on-list"></span>
-    <div class="seg glass on-home" id="services" role="group" data-label="createOn">
+    <button id="btnEdit" class="round glass press on-list" data-lock type="button" data-label="toHome"><svg><use href="#i-back"/></svg></button>
+    <div class="seg glass" id="services" role="group" data-label="createOn">
       <i class="lens"></i>
       <button class="tab" type="button" data-lock data-p="qobuz">Qobuz</button>
       <button class="tab" type="button" data-lock data-p="spotify">Spotify</button>
+      <button class="tab" type="button" data-lock data-p="deezer">Deezer</button>
       <button class="tab" type="button" data-lock data-p="ytmusic">YouTube</button>
     </div>
-    <button id="btnMine" class="pill glass press on-list" data-lock type="button" data-t="mine" hidden></button>
     <button id="btnSettings" class="round glass press" data-lock type="button" data-label="settings"><svg><use href="#i-tune"/></svg></button>
   </header>
 
@@ -263,6 +263,7 @@
       <div class="on-list">
         <input id="plName" type="text" autocomplete="off" enterkeyhint="done" data-label="plName">
         <p id="summary"></p>
+        <button id="btnExport" class="pill press" data-lock type="button" hidden><svg><use href="#i-save"/></svg><span data-t="exportFile"></span></button>
       </div>
     </div>
 
@@ -270,6 +271,7 @@
     <div class="wish on-home" id="wish">
       <button id="btnCount" class="pill press" data-lock type="button" aria-haspopup="dialog"><b></b><svg><use href="#i-down"/></svg></button>
       <button id="btnAi" class="pill press" data-lock type="button" aria-haspopup="dialog"><svg><use href="#i-spark"/></svg><b></b><svg><use href="#i-down"/></svg></button>
+      <label id="albumWrap" class="pill"><span data-t="albumMode"></span><input id="albumMode" class="switch" data-lock type="checkbox" role="switch"></label>
     </div>
     <div class="account on-home" id="account" hidden>
       <button id="btnAccount" class="go press" data-lock type="button"><svg><use href="#i-link"/></svg><b></b></button>
@@ -296,7 +298,7 @@
     <div class="status" id="status" role="status" aria-live="polite" hidden></div>
     <progress id="progress" max="1" value="0" hidden></progress>
     <button id="btnStop" class="round press" type="button" data-label="stop" hidden><svg><use href="#i-stop"/></svg></button>
-    <button id="btnFile" class="open press" data-lock type="button"><svg><use href="#i-file"/></svg><span data-t="openFile"></span></button>
+    <button id="btnFile" class="open press" data-lock type="button"><svg><use href="#i-folder"/></svg><span data-t="importFile"></span></button>
     <button id="btnClear" class="round press" data-lock type="button" data-label="clear" hidden><svg><use href="#i-x"/></svg></button>
     <button id="btnCheck" class="go press" type="button"></button>
     <button id="btnCreate" class="go press" type="button" hidden></button>
@@ -311,7 +313,6 @@
     <textarea id="aiPrompt" rows="2" data-label="aiPrompt"></textarea>
     <div class="opt tall"><label for="aiCount"><span data-t="aiCount"></span><small data-t="aiCountHint"></small></label><input id="aiCount" class="field" type="number" inputmode="numeric" min="1"><input id="aiSlider" type="range" min="1" max="200" data-label="aiCount"></div>
     <p class="info warn" id="aiMany" role="status" hidden></p>
-    <label class="opt" id="aiAppendWrap"><span><span data-t="aiAppend"></span><small data-t="aiAppendHint"></small></span><input id="aiAppend" class="switch" type="checkbox" role="switch"></label>
 
     <fieldset id="aiSources">
       <legend data-t="aiSource"></legend>
@@ -376,17 +377,16 @@
   <dialog id="settingsDialog" aria-labelledby="setTitle">
     <div class="grab"></div>
     <div class="title"><h2 id="setTitle" tabindex="-1" autofocus data-t="settings"></h2><button id="btnSettingsClose" class="round press" type="button" data-label="close"><svg><use href="#i-x"/></svg></button></div>
-    <button id="btnExportList" class="opt" type="button" hidden><span data-t="exportFile"></span><svg><use href="#i-share"/></svg></button>
     <h3 data-t="accounts"></h3>
     <label class="opt"><span>Qobuz<small></small></span><input class="switch" type="checkbox" role="switch" data-account="qobuz"></label>
     <button id="btnPass" class="pill press" type="button" data-t="passOn" hidden></button>
     <label class="opt"><span>Spotify<small></small></span><input class="switch" type="checkbox" role="switch" data-account="spotify"></label>
+    <label class="opt"><span>Deezer<small></small></span><input class="switch" type="checkbox" role="switch" data-account="deezer"></label>
     <label class="opt"><span>YouTube Music<small></small></span><input class="switch" type="checkbox" role="switch" data-account="ytmusic"></label>
     <p class="info" data-t="settingsInfo"></p>
     <div class="opt"><label for="lang" data-t="language"></label>
       <select id="lang" class="field"><option value="FR">Français</option><option value="EN">English</option><option value="CA">Català</option><option value="ES">Español</option><option value="DE">Deutsch</option></select></div>
     <details id="advanced"><summary><span data-t="advanced"></span><svg><use href="#i-down"/></svg></summary>
-      <label class="opt" id="albumWrap"><span><span data-t="albumMode"></span><small data-t="albumHint"></small></span><input id="albumMode" class="switch" type="checkbox" role="switch"></label>
       <div id="boxSpotifyId"><label class="over" for="spClientId" data-t="idSpotify"></label><input id="spClientId" class="field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="info"><span data-t="helpSpotify"></span> <code class="pageUrl"></code></p></div>
       <button id="btnGoogleId" class="pill press" type="button" data-t="idGoogle"></button>
     </details>
@@ -400,7 +400,7 @@
     <div data-link="qobuz">
       <div id="qobuzOff">
         <ol class="steps by-mouse">
-          <li><span id="qobuzDrag"></span><div class="links"><a class="pill" id="bookmark" draggable="true"><svg><use href="#i-grip"/></svg><span data-t="connect" data-x="Qobuz"></span></a></div></li>
+          <li><span id="qobuzDrag"></span><div class="links"><a class="pill bookmark" id="bookmark" draggable="true"><svg><use href="#i-grip"/></svg><span data-t="connect" data-x="Qobuz"></span></a></div></li>
           <li><span data-t="qobuzOpen"></span><div class="links"><a class="pill press" id="openQobuz" data-t="openX" data-x="Qobuz" href="https://play.qobuz.com/discover" target="_blank" rel="noopener"></a></div></li>
           <li id="qobuzBack"></li>
         </ol>
@@ -422,6 +422,20 @@
         <p class="info" data-t="qrWarn"></p>
       </div>
     </div>
+    <div data-link="deezer">
+      <ol class="steps by-mouse">
+        <li id="deezerFirst"><span id="deezerDrag"></span><div class="links"><a class="pill bookmark" id="bookmarkDeezer" draggable="true"><svg><use href="#i-grip"/></svg><span data-t="connect" data-x="Deezer"></span></a></div></li>
+        <li><span data-t="deezerOpen"></span><div class="links"><button class="pill press" id="openDeezer" type="button" data-t="openX" data-x="Deezer"></button></div></li>
+        <li id="deezerBack"></li>
+      </ol>
+      <ol class="steps by-touch">
+        <li><span data-t="deezerPc"></span> <code class="pageUrl"></code></li>
+        <li id="deezerCarry" data-t="deezerCarry"></li>
+      </ol>
+      <button id="btnLostBookmark" class="pill press by-mouse" type="button" data-t="lostBookmark"></button>
+      <p class="info" data-t="deezerInfo"></p>
+      <p class="info" data-t="deezerRisk"></p>
+    </div>
     <div data-link="ytmusic">
       <p class="info" data-t="googleIntro"></p>
       <details id="googleKey"><summary><span data-t="haveId"></span><svg><use href="#i-down"/></svg></summary>
@@ -433,8 +447,8 @@
     </div>
   </dialog>
 
-<script src="i18n.js?v=17" defer></script>
-<script src="ui.js?v=17" defer></script>
-<script src="app.js?v=17" defer></script>
+<script src="i18n.js?v=18" defer></script>
+<script src="ui.js?v=18" defer></script>
+<script src="app.js?v=18" defer></script>
 </body>
 </html>
