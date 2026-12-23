@@ -21,7 +21,7 @@
   @property --h1 { syntax: "<color>"; inherits: true; initial-value: transparent; }
   @property --h2 { syntax: "<color>"; inherits: true; initial-value: transparent; }
   @property --h3 { syntax: "<color>"; inherits: true; initial-value: transparent; }
-  :root { color-scheme: dark; --dim: rgba(255,255,255,.6); --faint: rgba(255,255,255,.36); --warn: #ffd48a; --bad: #ff9c94; --on: #8e8e93; --kb: 0px; --keys: 0px; --edge: 16px;
+  :root { color-scheme: dark; --dim: rgba(255,255,255,.6); --faint: rgba(255,255,255,.36); --warn: #ffd48a; --bad: #ff9c94; --ok: #86e3a6; --on: #8e8e93; --kb: 0px; --keys: 0px; --edge: 16px;
     --spring: cubic-bezier(.3,1.5,.5,1); --soft: cubic-bezier(.2,.9,.3,1); }
   @supports (transition-timing-function: linear(0,1)) { :root {
     --spring: linear(0,.104,.324,.563,.766,.913,1.004,1.05,1.064,1.059,1.045,1.03,1.017,1.007,1,.997,.996,.996,.997,.998,.999,.999,1);
@@ -101,10 +101,11 @@
   .wish { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; } .wish .pill { min-height: 44px; border-radius: 22px; gap: 6px; font-size: 16px; } .wish b { font-weight: 500; } .wish svg { width: 16px; height: 16px; opacity: .7; }
   .account { margin-top: 18px; } #btnAccount { width: 100%; max-width: 420px; min-height: 54px; border-radius: 27px; font-size: 18px; }
   main:has(#tracks.lines) .account { order: -1; margin: 4px 0 22px; } /* sous une longue liste, il ne se verrait plus */
+  .linked { display: flex; align-items: center; gap: 8px; margin-top: 18px; font-size: 15px; color: var(--dim); } .linked svg { width: 18px; height: 18px; color: var(--ok); }
   .account p { font-size: 14px; color: var(--dim); margin-top: 10px; max-width: 34em; }
   .try { margin-top: auto; padding-top: 24px; } .try button { display: flex; align-items: center; gap: 14px; padding: 5px 0; font-size: 17px; letter-spacing: -.01em; color: var(--dim); text-align: left; } .try .drawn { width: 42px; height: 42px; flex: none; border-radius: 4px; }
   @media (pointer: coarse) { /* le clavier prend la moitié de l'écran */
-    [data-screen="home"] main:has(#tracks:focus) .stage { flex: 0 0 0px; transition: none; } [data-screen="home"] main:has(#tracks:focus) .cover { opacity: 0; } main:has(#tracks:focus) :is(.try, .account p) { display: none; }
+    [data-screen="home"] main:has(#tracks:focus) .stage { flex: 0 0 0px; transition: none; } [data-screen="home"] main:has(#tracks:focus) .cover { opacity: 0; } main:has(#tracks:focus) :is(.try, .account p, .linked) { display: none; }
     main:has(#tracks:focus:not(:placeholder-shown, .lines)) .account { display: none; } } /* il revient quand le clavier se ferme */
 
   @media (max-height: 720px) { body:has(#status:not([hidden])) .try { display: none; } [data-screen="home"] main { padding-top: 16px; padding-bottom: 16px; } .try { padding-top: 14px; } .try button:last-child { display: none; } .try .drawn { width: 32px; height: 32px; } }
@@ -206,7 +207,7 @@
   #qr { width: min(100%, 280px); margin: 14px auto 18px; padding: 14px; border-radius: 18px; background: #fff; } #qr svg { width: 100%; height: auto; stroke: none; fill: #000; }
   .steps #bookmark { gap: 4px; min-height: 44px; padding: 6px 20px 6px 12px; border-radius: 22px; background: #fff; color: #000; font-weight: 600; cursor: grab; } #bookmark:active { cursor: grabbing; }
   .by-touch { display: none; } @media (hover: none), (pointer: coarse) { .by-mouse { display: none; } .by-touch { display: block; } }
-  #linkDialog .steps + .go { margin: 12px 0 6px; } #linkStatus { padding: 0 0 10px; }
+  #linkDialog .go { width: 100%; margin: 10px 0 6px; } #linkDialog :has(> .field:placeholder-shown) > .go { background: rgba(255,255,255,.16); color: #fff; } #linkStatus { padding: 0 0 10px; } #keyStatus { padding: 4px 0 8px; }
 </style>
 </head>
 <body data-screen="home">
@@ -266,6 +267,7 @@
       <button id="btnAccount" class="go press" data-lock type="button"><svg><use href="#i-link"/></svg><b></b></button>
       <p id="accountText"></p>
     </div>
+    <p class="linked on-home" id="accountOk"><svg><use href="#i-ok"/></svg><span></span></p>
     <div class="try on-home" id="tries">
       <button type="button"><span data-t="try1"></span></button>
       <button type="button"><span data-t="try2"></span></button>
@@ -329,6 +331,7 @@
               <div class="links">
                 <a class="pill press" id="openClaude" data-t="openX" data-x="Claude" data-url="https://claude.ai/new" target="_blank" rel="noopener"></a>
                 <a class="pill press" id="openChatGPT" data-t="openX" data-x="ChatGPT" data-url="https://chatgpt.com/" target="_blank" rel="noopener"></a>
+                <a class="pill press" id="openGemini" data-t="openX" data-x="Gemini" data-url="https://gemini.google.com/app" data-by-hand target="_blank" rel="noopener"></a>
                 <a class="pill press" id="openPerplexity" data-t="openX" data-x="Perplexity" data-url="https://www.perplexity.ai/search" target="_blank" rel="noopener"></a>
               </div></li>
             <li><label for="aiAnswer" data-t="planStep2"></label></li>
@@ -358,7 +361,6 @@
     <div class="opt"><label for="lang" data-t="language"></label>
       <select id="lang" class="field"><option value="FR">Français</option><option value="EN">English</option><option value="CA">Català</option><option value="ES">Español</option><option value="DE">Deutsch</option></select></div>
     <details id="advanced"><summary><span data-t="advanced"></span><svg><use href="#i-down"/></svg></summary>
-      <label class="over" for="qAppId" data-t="idQobuz"></label><input id="qAppId" class="field" type="text" inputmode="numeric" autocomplete="off">
       <div id="boxSpotifyId"><label class="over" for="spClientId" data-t="idSpotify"></label><input id="spClientId" class="field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="info"><span data-t="helpSpotify"></span> <code class="pageUrl"></code></p></div>
       <button id="btnGoogleId" class="pill press" type="button" data-t="idGoogle"></button>
     </details>
@@ -373,7 +375,7 @@
       <div id="qobuzOff">
         <p class="info" data-t="qobuzIntro"></p>
         <ol class="steps by-mouse">
-          <li><span data-t="qobuzDrag"></span><div class="links"><a class="pill" id="bookmark" draggable="true"><svg><use href="#i-grip"/></svg><span data-t="link" data-x="Qobuz"></span></a></div></li>
+          <li><span id="qobuzDrag"></span><div class="links"><a class="pill" id="bookmark" draggable="true"><svg><use href="#i-grip"/></svg><span data-t="link" data-x="Qobuz"></span></a></div></li>
           <li><span data-t="qobuzOpen"></span><div class="links"><a class="pill press" id="openQobuz" data-t="openX" data-x="Qobuz" href="https://play.qobuz.com/discover" target="_blank" rel="noopener"></a></div></li>
           <li id="qobuzBack"></li>
         </ol>
@@ -382,7 +384,10 @@
           <li data-t="qobuzScan"></li>
           <li data-t="qobuzHome"></li>
         </ol>
-        <button id="btnPasteLink" class="go second press" type="button" data-t="pasteLink"></button>
+        <label class="over" for="qToken" data-t="qobuzHave"></label><input id="qToken" class="field" type="password" autocomplete="off" enterkeyhint="go">
+        <div id="appIdBox" hidden><label class="over" for="qAppId" data-t="idQobuz"></label><input id="qAppId" class="field" type="text" inputmode="numeric" autocomplete="off"></div>
+        <div class="status" id="keyStatus" role="status" aria-live="polite" hidden></div>
+        <button id="btnQobuz" class="go press" type="button" data-t="link" data-x="Qobuz"></button>
       </div>
       <div id="qobuzOn">
         <p class="info" data-t="qobuzOther"></p>
@@ -390,22 +395,20 @@
         <button id="btnCopyLink" class="go second press" type="button"></button>
         <p class="info" data-t="qrWarn"></p>
       </div>
-      <details id="qobuzKey"><summary><span data-t="haveKey"></span><svg><use href="#i-down"/></svg></summary>
-        <label class="over" for="qToken" data-t="qToken"></label><input id="qToken" class="field" type="password" autocomplete="off"><p class="info" data-t="helpQobuz"></p>
-      </details>
     </div>
     <div data-link="ytmusic">
       <p class="info" data-t="googleIntro"></p>
       <details id="googleKey"><summary><span data-t="haveId"></span><svg><use href="#i-down"/></svg></summary>
       <label class="over" for="ytClientId" data-t="idGoogle"></label><input id="ytClientId" class="field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="btnGoogle" class="go press" type="button" data-t="connect" data-x="YouTube Music"></button>
       <p class="info"><span data-t="helpGoogle"></span> <code class="pageUrl"></code></p>
       <p class="info" data-t="googleWarn"></p>
       </details>
     </div>
   </dialog>
 
-<script src="i18n.js?v=12" defer></script>
-<script src="ui.js?v=12" defer></script>
-<script src="app.js?v=12" defer></script>
+<script src="i18n.js?v=13" defer></script>
+<script src="ui.js?v=13" defer></script>
+<script src="app.js?v=13" defer></script>
 </body>
 </html>

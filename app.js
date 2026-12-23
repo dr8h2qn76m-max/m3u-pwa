@@ -238,7 +238,7 @@ async function spotifyToken(clientId, params, oldRefresh) {
 
 // Un compte vient d'être relié : l'app le dit, et ce qui attendait la connexion repart
 async function linked(name, next) {
-  status(t("connected", { x: labelOf(name) }));
+  status(t("connected", { x: labelOf(name) }), onHome() && name === settings.platform ? "calm" : ""); // l'accueil le montre déjà
   renderAccount();
   if (next === "ai" || next === "append") openAi(next === "append");
   if (next === "check" && settings.platform === name && settings.tracks.trim()) await checkTracks();
@@ -327,6 +327,7 @@ async function call(name, write, send) {
     if (slow) throw new ApiError(after ? t("slow", { x: label, n: Math.max(1, Math.ceil(wait / 60)) }) : t("slowLater", { x: label }), 429);
     if (res.status >= 500) throw new ApiError(t("down", { x: label, e: message }), res.status);
     if (/youtubeSignupRequired/.test(why)) throw new ApiError(t("ytSignup"), 403);
+    if (res.status === 401 && LOGIN[name].key) logout(name); // une clé morte ne laisse pas croire que le compte est relié
     if (refusals[res.status]) throw new ApiError(t(refusals[res.status], { e: message }), res.status);
     if (res.status === 401) {
       logout(name);
@@ -344,12 +345,13 @@ const api = (name, url, body) => call(name, !!body, async () => {
   return request(url, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body) });
 });
 
-const qobuz = (path, params, post) => call("qobuz", post, () => {
+const askQobuz = (path, params, post, token = settings.qToken, appId = settings.qAppId) => {
   const target = "https://www.qobuz.com/api.json/0.2" + path + (post ? "" : "?" + new URLSearchParams(params));
-  const headers = { "X-App-Id": settings.qAppId, "X-User-Auth-Token": settings.qToken };
+  const headers = { "X-App-Id": appId, "X-User-Auth-Token": token };
   if (post) headers["Content-Type"] = "application/x-www-form-urlencoded";
   return request(PROXY + "/?url=" + encodeURIComponent(target), { method: post ? "POST" : "GET", headers, body: post ? String(new URLSearchParams(params)) : undefined });
-});
+};
+const qobuz = (path, params, post) => call("qobuz", post, () => askQobuz(path, params, post));
 
 // ---------------------------------------------------------------- Services musicaux
 // Un titre : { id, title, artist }. ref() reconnaît un lien ou un ID et renvoie { kind, id }.
@@ -1012,7 +1014,8 @@ async function openFile(file) {
   setList([...list.keys()], Object.fromEntries([...list].filter(([, own]) => !own)));
   go("home");
   if (!ownName()) setName(file.name.replace(/\.(m3u8?|txt)$/i, ""));
-  status(t("fileOk", { n: list.size, f: file.name }));
+  const done = t("fileOk", { n: list.size, f: file.name });
+  if (isConnected(settings.platform)) await checkTracks(done); else status(done); // sans compte, le bouton dit la suite
 }
 
 // Un nom donné par l'app (celui d'un fichier, d'une IA) laisse la place au suivant ; un nom tapé reste
@@ -1525,20 +1528,23 @@ function withoutAsk(text) {
 }
 
 // Ouvre l'IA avec la demande, et la copie au cas où elle ne s'afficherait pas ou serait trop longue pour un lien
-function openWithPlan(event, base) {
+function openWithPlan(event) {
   const ask = aiRequest();
   if (!ask.prompt) { event.preventDefault(); aiStatus(t("aiNoPrompt"), "bad"); $("aiPrompt").focus(); return; }
   const text = askText(ask);
   copy(text);
-  const query = encodeURIComponent(text);
-  event.currentTarget.href = query.length < 4000 ? base + "?q=" + query : base;
-  aiStatus("");
+  const { url, x, byHand } = event.currentTarget.dataset, query = encodeURIComponent(text);
+  const filled = byHand === undefined && query.length < 4000; // Gemini ne prend pas la demande dans son adresse
+  event.currentTarget.href = filled ? url + "?q=" + query : url;
+  aiStatus(filled ? "" : t("planPaste", { x }));
 }
 
 // ---------------------------------------------------------------- Affichage
 function renderAccount() {
   const name = settings.platform, easy = oneTap(name);
   $("account").hidden = isConnected(name);
+  $("accountOk").hidden = !isConnected(name);
+  $("accountOk").lastElementChild.textContent = t("connected", { x: service().label });
   $("btnAccount").lastElementChild.textContent = t(easy ? "connect" : "link", { x: service().label });
   $("accountText").textContent = easy ? t("loginNote", { x: LOGIN[name].site }) : name === "spotify" ? "" : t(name === "qobuz" ? "qobuzIntro" : "googleIntro");
   document.querySelectorAll("[data-account]").forEach(box => {
@@ -1570,10 +1576,10 @@ function render() {
 // pas un compte coupé. D'un appareil à l'autre, elle passe par l'adresse « #qobuz=… » : après le « # », le navigateur n'envoie
 // rien à un serveur.
 const QOBUZ = "https://play.qobuz.com";
-const qobuzLink = () => pageUrl() + "#qobuz=" + encodeURIComponent(settings.qToken);
+const qobuzLink = () => pageUrl() + "#qobuz=" + encodeURIComponent(settings.qToken) + (settings.qAppId === DEFAULTS.qAppId ? "" : "&app=" + encodeURIComponent(settings.qAppId));
 const quoted = key => t(key).replace(/'/g, "\\'");
 const bookmark = () => "javascript:" + encodeURI(`(()=>{const q='${QOBUZ}',a='${pageUrl()}',o='${location.origin}';let s,w;if(location.origin!==q){open(q+'/discover')||(location.href=q+'/discover');return}`
-  + `try{s=JSON.parse(localStorage.getItem('localuser'))}catch(e){}if(!s||!s.token){alert('${quoted("qobuzFirst")}');location.href='https://www.qobuz.com/signin/oauth?ext_app_id=${settings.qAppId}&redirect_url='+encodeURIComponent(q+'/discover');return}`
+  + `try{s=JSON.parse(localStorage.getItem('localuser'))}catch(e){}if(!s||!s.token){alert('${quoted("qobuzFirst")}');location.href='https://www.qobuz.com/signin/oauth?ext_app_id=${DEFAULTS.qAppId}&redirect_url='+encodeURIComponent(q+'/discover');return}`
   + `w=open(a);if(!w){alert('${quoted("popup")}');return}onmessage=e=>{if(e.source===w&&e.origin===o){onmessage=null;w.postMessage({qobuz:s.token},o)}}})()`);
 
 // Un compte refusé en plein travail : Spotify et Google se reconnectent d'un bouton, le panneau s'ouvre pour les autres
@@ -1588,27 +1594,55 @@ function openLink(name, why = "", next = "") {
   document.querySelectorAll("[data-link]").forEach(node => { node.hidden = node.dataset.link !== name; });
   $("qobuzOff").hidden = on;
   $("qobuzOn").hidden = !on;
-  $("qobuzKey").open = false;
+  show($("keyStatus"), "");
   $("googleKey").open = !!settings.ytClientId;
   if (on && name === "qobuz") drawQr();
   $("btnCopyLink").textContent = t("copyLink");
+  $("qobuzDrag").textContent = neat(dragText());
   $("qobuzBack").textContent = neat(t("qobuzBack", { x: t("link", { x: "Qobuz" }) }));
+  $("appIdBox").hidden = settings.qAppId === DEFAULTS.qAppId;
+  $("qAppId").value = settings.qAppId;
   $("bookmark").href = bookmark();
-  $("qToken").value = settings.qToken;
+  $("qToken").value = "";
+  $("qToken").placeholder = t("qobuzHere");
   $("ytClientId").value = settings.ytClientId;
   openPanel("linkDialog");
 }
 
-const isQobuzToken = text => /^[\w.~+/=-]{20,4000}$/.test(text);
+// Une clé d'IA ou un mot de passe collés là par erreur ne partent nulle part
+const isQobuzToken = text => /^(?!sk-)[\w.~+/=-]{40,4000}$/.test(text);
 function qobuzTokenIn(text) {
-  const [, inLink = ""] = text.match(/#qobuz=([^&\s]+)/) || [];
-  try { const token = decodeURIComponent(inLink); return isQobuzToken(token) ? token : ""; } catch { return ""; }
+  const [, inLink] = text.match(/#qobuz=([^&\s]+)/) || [];
+  try { const token = inLink ? decodeURIComponent(inLink) : text.replace(/^[\s"']+|[\s"',]+$/g, ""); return isQobuzToken(token) ? token : ""; } catch { return ""; }
 }
 
-function takeQobuz(token) {
+// Une clé ne vaut qu'avec l'« App ID » de l'app qui l'a obtenue. Celles du site de Qobuz vont avec celui d'ici ; un lien porte le sien s'il diffère
+const appIdIn = text => (text.match(/&app=(\d+)/) || [])[1] || DEFAULTS.qAppId;
+const dragText = () => t("qobuzDrag", { x: /Mac/.test(navigator.platform) ? "Cmd" : "Ctrl" });
+
+// Une clé n'est gardée qu'une fois acceptée par Qobuz, à qui l'app fait chercher un titre
+async function takeQobuz(token, appId = DEFAULTS.qAppId) {
+  const here = $("linkDialog").open && !$("qobuzOff").hidden;
+  const tell = (message, kind) => { if (here) show($("keyStatus"), message, kind); else status(message, kind); };
+  $("btnQobuz").disabled = true;
+  tell(t("qobuzChecking"));
+  const code = await askQobuz("/track/search", { query: "a", limit: 1 }, false, token, appId).then(res => res.status, () => 0);
+  $("btnQobuz").disabled = false;
+  if (code !== 200) {
+    const why = t(code === 401 ? "qobuzBad" : "qobuzDown");
+    if (code === 401) $("appIdBox").hidden = false;
+    if (here) { tell(why, "bad"); return; }
+    status("");
+    openLink("qobuz", "", (disk.read(PENDING_KEY) || {}).next);
+    $("qToken").value = token;
+    $("appIdBox").hidden = code !== 401;
+    $("qAppId").value = appId;
+    show($("keyStatus"), why, "bad");
+    return;
+  }
   const pending = disk.read(PENDING_KEY) || {};
   disk.remove(PENDING_KEY);
-  save({ qToken: token });
+  save({ qToken: token, qAppId: appId });
   $("linkDialog").close();
   if (settings.platform !== "qobuz" && !rows.length && !busy && !unfinished()) { save({ platform: "qobuz" }); resetResults(); }
   render();
@@ -1619,10 +1653,10 @@ function takeQobuz(token) {
 // l'app demande toujours. Le message, lui, ne peut venir que du site de Qobuz.
 function receiveQobuz() {
   if (!location.hash.startsWith("#qobuz=")) return;
-  const token = qobuzTokenIn(location.hash);
+  const token = qobuzTokenIn(location.hash), appId = appIdIn(location.hash);
   history.replaceState(null, "", pageUrl()); // la connexion ne reste pas dans l'adresse
-  if (!token) status(t("pasteLinkKo"), "bad");
-  else if (confirm(t("qobuzAsk"))) takeQobuz(token);
+  if (!token) status(t("qobuzNone"), "bad");
+  else if (confirm(t("qobuzAsk"))) takeQobuz(token, appId);
 }
 function askOpener() {
   addEventListener("message", e => {
@@ -1641,7 +1675,7 @@ function drawQr() {
 function openSettings() {
   $("boxSpotifyId").hidden = !!SPOTIFY_CLIENT_ID;
   $("btnGoogleId").hidden = !!GOOGLE_CLIENT_ID;
-  for (const id of ["spClientId", "qAppId"]) $(id).value = settings[id];
+  $("spClientId").value = settings.spClientId;
   $("btnExportList").hidden = !hasList(); // une liste s'exporte aussi sans compte ni recherche
   openPanel("settingsDialog");
   renderAccount();
@@ -1749,14 +1783,19 @@ function start() {
   on("aiEffort", "change", e => { save({ aiEfforts: { ...settings.aiEfforts, [settings.aiSource]: e.target.value } }); renderCost(); });
   on("claudeKey", "change", e => { save({ claudeKey: e.target.value.trim() }); delete modelLists.claude; aiStatus(""); renderAi(); });
   on("btnOpenRouter", "click", () => { if (isConnected("openrouter")) { logout("openrouter"); renderAi(); } else login("openrouter", wantsAppend() ? "append" : "ai"); });
-  document.querySelectorAll("#aiPlanBox a").forEach(a => a.addEventListener("click", e => openWithPlan(e, a.dataset.url)));
+  document.querySelectorAll("#aiPlanBox a").forEach(a => a.addEventListener("click", openWithPlan));
   on("btnAiGo", "click", () => { if (settings.aiSource === "free" && asks()) $("aiDialog").close(); else generate(); }); // un réglage : le bouton de l'accueil lance
 
-  on("bookmark", "click", e => { e.preventDefault(); show($("linkStatus"), t("qobuzDrag")); }); // il se glisse dans les favoris, et ne sert que sur le site de Qobuz
-  on("btnPasteLink", "click", async () => {
-    const token = qobuzTokenIn(await paste());
-    if (token) takeQobuz(token); else show($("linkStatus"), t("pasteLinkKo"), "bad");
-  });
+  on("bookmark", "click", e => { e.preventDefault(); show($("linkStatus"), dragText()); }); // il se glisse dans les favoris, et ne sert que sur le site de Qobuz
+  // Un seul bouton : champ vide, il prend ce qui est copié ; collée au champ, la clé part toute seule
+  const linkQobuz = async () => {
+    const text = $("qToken").value.trim() || await paste(), token = qobuzTokenIn(text);
+    if (token) takeQobuz($("qToken").value = token, /#qobuz=/.test(text) ? appIdIn(text) : $("qAppId").value.trim() || DEFAULTS.qAppId); else show($("keyStatus"), t("qobuzNone"), "bad");
+  };
+  on("btnQobuz", "click", linkQobuz);
+  on("qToken", "keydown", e => { if (e.key === "Enter") linkQobuz(); });
+  on("qToken", "paste", () => setTimeout(linkQobuz));
+  on("btnGoogle", "click", () => { if (oneTap("ytmusic")) login("ytmusic", (disk.read(PENDING_KEY) || {}).next); else $("ytClientId").focus(); });
   on("btnCopyLink", "click", async e => { const done = await copy(qobuzLink()); e.target.textContent = t(done ? "copied" : "copyKo"); });
   addEventListener("hashchange", receiveQobuz);
   // Un autre onglet a relié Qobuz, saisi une clé ou tout effacé : celui-ci suit, au lieu de remettre l'ancien à son prochain réglage
@@ -1785,9 +1824,7 @@ function start() {
     renderCount();
   });
   on("linkDialog", "close", () => { $("qr").replaceChildren(); renderAccount(); });
-  for (const id of ["spClientId", "ytClientId", "qToken", "qAppId"]) on(id, "change", e => {
-    const token = id === "qToken" && qobuzTokenIn(e.target.value); // la connexion entière, collée à la main
-    if (token) { takeQobuz(token); return; }
+  for (const id of ["spClientId", "ytClientId"]) on(id, "change", e => {
     save({ [id]: e.target.value.trim() || DEFAULTS[id] });
     disk.remove("m3u_" + id); // la copie laissée par l'ancienne version
   });
