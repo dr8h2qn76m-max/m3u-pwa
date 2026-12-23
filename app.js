@@ -892,8 +892,10 @@ function listRows(changes = {}) {
 function resetResults(keep) {
   kept = keep ? new Map([...kept, ...rows.filter(r => r.state !== "todo").map(r => [r.input, r])]) : new Map();
   if (!keep) made = null;
+  const first = rows.length > 0;
   rows = [];
-  if (keep && !cacheChanged) saveSoon(); else saveWork(); // à chaque lettre
+  // La première lettre s'écrit tout de suite : l'app tuée juste après retrouve la playlist que la liste suit. Les suivantes n'y changent rien
+  if (keep && !cacheChanged && !first) saveSoon(); else saveWork();
   renderResults();
 }
 
@@ -1591,8 +1593,12 @@ async function tryClaude() {
 async function loadModels(src) {
   if (!modelLists[src]) {
     $("aiModel").replaceChildren(el("option", { textContent: "..." }));
-    try { modelLists[src] = await AI[src].models(); }
-    catch (e) { if (settings.aiSource === src) { $("aiModelBox").hidden = true; aiStatus(e.message, "bad"); } return; }
+    const { claudeKey } = settings, old = () => src === "claude" && settings.claudeKey !== claudeKey; // la réponse d'une clé remplacée depuis
+    let list;
+    try { list = await AI[src].models(); }
+    catch (e) { if (settings.aiSource === src && !old()) { $("aiModelBox").hidden = true; aiStatus(e.message, "bad"); } return; }
+    if (old()) return;
+    modelLists[src] = list;
     if (settings.aiSource !== src) return;
   }
   const groups = new Map();
