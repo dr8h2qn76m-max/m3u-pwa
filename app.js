@@ -31,7 +31,7 @@ const SETTINGS_KEY = "m3u_settings";
 const DEFAULTS = {
   lang: "", platform: "spotify", plName: "", autoName: "", tracks: "", isList: false, albumMode: false,
   spClientId: "", ytClientId: "", qToken: "", qAppId: "798273057",
-  aiPrompt: "", aiFrom: "", aiCount: 30, aiSource: "free", claudeKey: "", aiModels: {}, aiEfforts: {},
+  aiPrompt: "", aiCount: 30, aiSource: "free", claudeKey: "", aiModels: {}, aiEfforts: {},
   aiLines: {}, aiSpares: [] // lignes de la liste venues d'une IA, { la ligne : telle que l'IA l'a écrite }, et ses titres de réserve ; false : venue de Spotify
 };
 const settings = Object.assign({}, DEFAULTS, disk.read(SETTINGS_KEY) || importOldSettings());
@@ -91,15 +91,15 @@ let lastBar = "";
 function renderBar() {
   const home = onHome(), idle = !busy || busy === "other", writing = home && idle, done = !home && !busy && started(), todo = toSearch(), n = leftTracks().length, text = $("tracks").value.trim();
   const shown = {
-    btnStop: !idle, btnFile: writing && !text, btnClear: writing && !!text, count: writing && !!text, btnAi: writing,
+    btnStop: !idle, btnFile: writing && !text, btnClear: writing && !!text, wish: writing && !!text,
     btnCheck: idle && (home || todo > 0), btnCreate: !home && idle && rows.length > 0 && (n > 0 || (!made && !todo)),
     openPlaylist: done, btnNew: done
   };
   for (const id in shown) $(id).hidden = !shown[id];
   const label = $("btnCheck").lastElementChild;
-  $("btnCheck").className = home ? "round send press" + (text ? "" : " idle") : "go press";
-  label.className = home ? "sr" : "";
-  label.textContent = home ? t(asks() ? "generate" : "check") : t("resume", { n: todo });
+  $("btnCheck").className = home && !text ? "round send press idle" : "go press";
+  label.className = home && !text ? "sr" : "";
+  label.textContent = home ? nextStep(todo) : t("resume", { n: todo });
   $("btnCreate").disabled = !!busy || !n;
   $("btnCreate").className = "go press" + (todo ? " second" : "");
   $("btnCreate").replaceChildren(...started() ? [t("addLeft", { n })] : n ? [t("create"), el("span", { textContent: t("nTracks", { n }) })] : [t("create0")]);
@@ -111,6 +111,14 @@ function renderBar() {
   const bar = Object.keys(shown).filter(id => shown[id]).join();
   if (lastBar && bar !== lastBar) { $("dock").classList.remove("beat"); void $("dock").offsetWidth; $("dock").classList.add("beat"); }
   lastBar = bar;
+}
+
+// Le bouton de l'accueil dit ce qu'il va faire
+function nextStep(todo) {
+  const n = $("tracks").value.split(/\r?\n/).filter(l => l.trim()).length, albums = albumsWanted();
+  if (asks()) return t(albums ? "generateAlbums" : "generateN", { n: aiCount() });
+  if (rows.length) return todo ? t("resume", { n: todo }) : t("seeList"); // la liste n'a pas changé
+  return n ? t(albums ? "checkAlbums" : "checkN", { n }) : t("check");
 }
 
 // code : le statut HTTP, 0 sans réponse. refused : le service refuse ce titre-là, les autres peuvent passer ;
@@ -1017,7 +1025,7 @@ const ownName = () => settings.plName.trim() && settings.plName !== settings.aut
 // keep : la nouvelle liste prolonge l'ancienne
 function setList(list, aiLines = {}, aiSpares = [], keep = false) {
   $("tracks").value = list.join("\n");
-  save({ tracks: $("tracks").value, aiLines, aiSpares, isList: true, aiFrom: "" }); // la demande de l'accueil est servie
+  save({ tracks: $("tracks").value, aiLines, aiSpares, isList: true });
   resetResults(keep, keep);
   if (!list.length && !ownName()) setName("");
   renderCount();
@@ -1033,10 +1041,13 @@ function asks() {
 }
 
 function renderCount() {
-  const field = $("tracks"), n = field.value.split(/\r?\n/).filter(l => l.trim()).length, ask = asks();
-  $("count").textContent = !n ? "" : ask ? t("aiWill", { n: aiCount() }) : t(albumsWanted() ? "countAlbums" : "count", { n });
-  field.classList.toggle("lines", n > 0 && !ask);
-  $("tries").hidden = n > 0;
+  const any = !!$("tracks").value.trim(), ask = asks(), src = settings.aiSource;
+  $("tracks").classList.toggle("lines", any && !ask);
+  $("tries").hidden = any;
+  // Sous une demande, ce qui est réglé se lit et se touche ; sous une liste, l'IA ne fait qu'ajouter
+  $("btnCount").hidden = !ask;
+  $("btnCount").firstElementChild.textContent = t(albumsWanted() ? "nAlbums" : "nTracks", { n: aiCount() });
+  $("btnAi").children[1].textContent = !ask ? t("addMore") : src === "openrouter" ? labelOf(src) : t({ free: "viaFree", plan: "viaPlan", claude: "srcClaude" }[src]);
   growField();
   renderBar();
 }
@@ -1080,8 +1091,7 @@ function showField() {
 function send() {
   if (!asks()) { checkTracks(); return; }
   if (settings.aiSource !== "free") { openAi(); return; }
-  const ask = $("tracks").value.trim();
-  save({ aiPrompt: ask, aiFrom: ask });
+  save({ aiPrompt: $("tracks").value.trim() });
   generate();
 }
 
@@ -1318,6 +1328,10 @@ function renderAi() {
   $("aiInfo").textContent = t("info" + src[0].toUpperCase() + src.slice(1));
   document.querySelectorAll("#aiDetails [data-src]").forEach(node => { node.hidden = node.dataset.src !== src; });
   $("btnOpenRouter").textContent = isConnected("openrouter") ? t("disconnect") : t("connect", { x: "OpenRouter" });
+  // La demande s'écrit à un seul endroit : sur l'accueil. Ici, seulement quand son champ tient déjà une liste
+  const here = !asks();
+  $("aiTitle").textContent = t(here ? "aiTitle" : "aiSet");
+  $("aiPrompt").hidden = !here;
   $("aiAppendWrap").hidden = !hasList();
   renderAiCount();
   const usable = !plan && (!LOGIN[src] || isConnected(src));
@@ -1326,7 +1340,7 @@ function renderAi() {
   if (usable) loadModels(src);
   // Safari iOS coupe un texte qui change dans un pied collé pendant que le contenu change de hauteur : la mise en page passe d'abord
   void $("aiDialog").offsetHeight;
-  $("btnAiGo").textContent = t(plan ? "paste" : AI[src].paid ? "generatePaid" : "generate");
+  $("btnAiGo").textContent = t(plan ? "paste" : AI[src].paid ? "generatePaid" : here ? "generate" : "aiDone");
   $("btnAiGo").disabled = src === "openrouter" && !isConnected("openrouter");
 }
 
@@ -1383,11 +1397,9 @@ function renderEfforts() {
   renderCost();
 }
 
-// append : compléter la playlist affichée. Une demande écrite sur l'accueil (« aiFrom ») est reprise une fois : précisée ici, elle reste.
-// append : « Garder ma liste », allumé d'office quand la personne en a tapé une part
-function openAi(append = hasList() && splitList(settings.tracks).some(line => !fromAi(line))) {
-  const ask = asks() ? $("tracks").value.trim() : "";
-  if (ask && (ask !== settings.aiFrom || !settings.aiPrompt.trim())) save({ aiPrompt: ask, aiFrom: ask });
+// append : « Garder ma liste »
+function openAi(append = true) {
+  if (asks()) save({ aiPrompt: $("tracks").value.trim() });
   $("aiPrompt").value = settings.aiPrompt;
   $("aiCount").value = aiCount();
   $("claudeKey").value = settings.claudeKey;
@@ -1559,9 +1571,10 @@ function render() {
 // rien à un serveur.
 const QOBUZ = "https://play.qobuz.com";
 const qobuzLink = () => pageUrl() + "#qobuz=" + encodeURIComponent(settings.qToken);
-const bookmark = () => "javascript:" + encodeURI(`(()=>{const q='${QOBUZ}',a='${pageUrl()}',o='${location.origin}';let s,w;if(location.origin!==q){location.href=q+'/discover';return}`
-  + `try{s=JSON.parse(localStorage.getItem('localuser'))}catch(e){}if(!s||!s.token){location.href='https://www.qobuz.com/signin/oauth?ext_app_id=${settings.qAppId}&redirect_url='+encodeURIComponent(q+'/discover');return}`
-  + `w=open(a);if(!w){alert('${t("popup").replace(/'/g, "\\'")}');return}onmessage=e=>{if(e.source===w&&e.origin===o){onmessage=null;w.postMessage({qobuz:s.token},o)}}})()`);
+const quoted = key => t(key).replace(/'/g, "\\'");
+const bookmark = () => "javascript:" + encodeURI(`(()=>{const q='${QOBUZ}',a='${pageUrl()}',o='${location.origin}';let s,w;if(location.origin!==q){open(q+'/discover')||(location.href=q+'/discover');return}`
+  + `try{s=JSON.parse(localStorage.getItem('localuser'))}catch(e){}if(!s||!s.token){alert('${quoted("qobuzFirst")}');location.href='https://www.qobuz.com/signin/oauth?ext_app_id=${settings.qAppId}&redirect_url='+encodeURIComponent(q+'/discover');return}`
+  + `w=open(a);if(!w){alert('${quoted("popup")}');return}onmessage=e=>{if(e.source===w&&e.origin===o){onmessage=null;w.postMessage({qobuz:s.token},o)}}})()`);
 
 // Un compte refusé en plein travail : Spotify et Google se reconnectent d'un bouton, le panneau s'ouvre pour les autres
 const relink = failure => { if (failure && failure.code === 401 && !oneTap(settings.platform)) openLink(settings.platform, failure.message, "check"); };
@@ -1586,7 +1599,7 @@ function openLink(name, why = "", next = "") {
   openPanel("linkDialog");
 }
 
-const isQobuzToken = text => /^[\w.~+/=-]{20,700}$/.test(text);
+const isQobuzToken = text => /^[\w.~+/=-]{20,4000}$/.test(text);
 function qobuzTokenIn(text) {
   const [, inLink = ""] = text.match(/#qobuz=([^&\s]+)/) || [];
   try { const token = decodeURIComponent(inLink); return isQobuzToken(token) ? token : ""; } catch { return ""; }
@@ -1612,7 +1625,10 @@ function receiveQobuz() {
   else if (confirm(t("qobuzAsk"))) takeQobuz(token);
 }
 function askOpener() {
-  addEventListener("message", e => { if (e.origin === QOBUZ && e.data && isQobuzToken(e.data.qobuz)) takeQobuz(e.data.qobuz); });
+  addEventListener("message", e => {
+    if (e.origin !== QOBUZ || !e.data || !e.data.qobuz) return;
+    if (isQobuzToken(e.data.qobuz)) takeQobuz(e.data.qobuz); else openLink("qobuz", t("qobuzOdd"));
+  });
   if (opener) opener.postMessage("qobuz", QOBUZ);
 }
 
@@ -1716,7 +1732,7 @@ function start() {
   on("btnCreate", "click", createPlaylist);
   for (const id of ["btnExport", "btnExportList"]) on(id, "click", exportFile);
 
-  on("btnAi", "click", () => openAi());
+  for (const id of ["btnCount", "btnAi"]) on(id, "click", () => openAi());
   on("aiPrompt", "input", e => { save({ aiPrompt: e.target.value }); aiStatus(""); renderCost(); });
   on("aiAppend", "change", renderCost);
   on("aiCount", "click", e => e.target.select()); // le nombre tapé remplace l'ancien ; au « focus », Safari défait la sélection
@@ -1726,7 +1742,7 @@ function start() {
   }
   on("aiSources", "change", e => {
     if (e.target.name !== "aiSource") return; // le même bloc contient aussi le modèle, l'effort et la clé
-    save({ aiSource: e.target.value }); aiStatus(""); renderAi();
+    save({ aiSource: e.target.value }); aiStatus(""); renderAi(); renderCount();
     e.target.closest(".card").scrollIntoView({ block: "nearest" });
   });
   on("aiModel", "change", e => { save({ aiModels: { ...settings.aiModels, [settings.aiSource]: e.target.value } }); renderEfforts(); });
@@ -1734,7 +1750,7 @@ function start() {
   on("claudeKey", "change", e => { save({ claudeKey: e.target.value.trim() }); delete modelLists.claude; aiStatus(""); renderAi(); });
   on("btnOpenRouter", "click", () => { if (isConnected("openrouter")) { logout("openrouter"); renderAi(); } else login("openrouter", wantsAppend() ? "append" : "ai"); });
   document.querySelectorAll("#aiPlanBox a").forEach(a => a.addEventListener("click", e => openWithPlan(e, a.dataset.url)));
-  on("btnAiGo", "click", generate);
+  on("btnAiGo", "click", () => { if (settings.aiSource === "free" && asks()) $("aiDialog").close(); else generate(); }); // un réglage : le bouton de l'accueil lance
 
   on("bookmark", "click", e => { e.preventDefault(); show($("linkStatus"), t("qobuzDrag")); }); // il se glisse dans les favoris, et ne sert que sur le site de Qobuz
   on("btnPasteLink", "click", async () => {
