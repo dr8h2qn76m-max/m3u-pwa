@@ -164,6 +164,8 @@
 
   /* Les panneaux */
   dialog { position: fixed; inset: auto 8px max(calc(env(safe-area-inset-bottom) + 8px), calc(var(--kb) + 8px)); width: auto; max-width: 560px; max-height: calc(100dvh - var(--keys) - env(safe-area-inset-top) - 40px); margin: 0 auto; padding: 0 22px 22px; border: 0; border-radius: 34px; color: #fff; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; background: linear-gradient(180deg, rgba(58,58,64,.72), rgba(26,26,30,.8)); -webkit-backdrop-filter: blur(34px) saturate(180%); backdrop-filter: blur(34px) saturate(180%); box-shadow: 0 20px 60px rgba(0,0,0,.5), inset 0 0 0 .5px rgba(255,255,255,.3), inset 0 1px 0 rgba(255,255,255,.3); transition: transform .5s var(--soft), overlay .35s allow-discrete, display .35s allow-discrete; }
+  /* Firefox seul : le flou n'y est pas sûr, et sans lui la page se lit à travers le panneau */
+  @supports (-moz-appearance: none) { dialog { background: linear-gradient(180deg, rgba(58,58,64,.97), rgba(26,26,30,.97)); } }
   dialog:not([open]) { transform: translateY(calc(100% + 40px)); transition-timing-function: ease-in; transition-duration: .3s; } dialog:has(> .drag) { transition: none; }
   dialog::backdrop { background: rgba(0,0,0,.5); transition: background .35s, overlay .35s allow-discrete, display .35s allow-discrete; } dialog:not([open])::backdrop { background: transparent; }
   @starting-style { dialog[open] { transform: translateY(calc(100% + 40px)); } dialog[open]::backdrop { background: transparent; } }
@@ -447,8 +449,8 @@
     </div>
   </dialog>
 
-<script src="i18n.js?v=18" defer></script>
-<script src="ui.js?v=18" defer></script>
-<script src="app.js?v=18" defer></script>
+<script src="i18n.js?v=19" defer></script>
+<script src="ui.js?v=19" defer></script>
+<script src="app.js?v=19" defer></script>
 </body>
 </html>

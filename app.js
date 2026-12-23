@@ -31,7 +31,7 @@ const disk = {
 const SETTINGS_KEY = "m3u_settings";
 const DEFAULTS = {
   lang: "", platform: "spotify", tracks: "", textAlbums: false, // le texte de l'accueil, et son mode album
-  current: "", kin: "", plName: "", albumMode: false, // la playlist à l'écran : sa clé dans « Mes playlists », ses jumelles, son nom
+  current: "", kin: "", gone: [], plName: "", albumMode: false, // la playlist à l'écran : sa clé dans « Mes playlists », ses jumelles, les lignes qu'elle a perdues, son nom
   spClientId: "", ytClientId: "", qToken: "", qAppId: "798273057", dzReady: false, // le favori de Deezer a déjà servi ici
   aiPrompt: "", aiCount: 30, aiSource: "free", claudeKey: "", aiModels: {}, aiEfforts: {},
   aiLines: {}, aiSpares: [] // ses lignes venues d'une IA, { la ligne : telle que l'IA l'a écrite }, et leurs titres de réserve ; false : venue de Spotify
@@ -715,13 +715,14 @@ const unpack = r => {
   const [input, on, id, title, artist, img] = r, track = { id, title, artist, img };
   return { ...newRow(input), state: "ok", on, options: [{ ...track, label: fullName(track), tracks: [track] }] };
 };
-const OWN = ["platform", "kin", "albumMode", "plName", "aiLines", "aiSpares"];
+const OWN = ["platform", "kin", "gone", "albumMode", "plName", "aiLines", "aiSpares"];
 const own = from => Object.fromEntries(OWN.map(k => [k, k in from ? from[k] : DEFAULTS[k]]));
 let keptOk = true; // la dernière copie a trouvé sa place
+let lastKept = 0; // deux copies n'ont jamais la même date : la plus récente d'une même liste est celle qui se montre
 function saveRows() {
   clearTimeout(saving); saving = 0;
   if (!rows.length) return;
-  const now = Date.now();
+  const now = lastKept = Math.max(Date.now(), lastKept + 1);
   if (!settings.current) save({ current: KEPT_KEY + now });
   if (!settings.kin) save({ kin: settings.current });
   const sent = started();
@@ -742,20 +743,22 @@ function myPlaylists() {
   const asleep = p => !p.sent && all.some(o => o.kin === p.kin && o.seen > p.seen);
   return all.filter(p => !asleep(p)).map(p => ({ ...p, asleep: all.filter(o => o.kin === p.kin && asleep(o)).map(o => o.key) })).sort((a, b) => b.at - a.at);
 }
+// En mémoire seulement : ce qui l'appelle écrit, ou non
 function load(current, playlist) {
   rows = playlist.rows.map(unpack);
   made = playlist.made;
-  save({ current, ...own(playlist) });
+  Object.assign(settings, { current, ...own(playlist) });
 }
 function takeBack(current, playlist) {
   load(current, playlist);
+  save({});
   saveRows(); // rouverte à l'instant : c'est elle que l'app remontrera
 }
-// Un autre onglet a changé la playlist à l'écran, l'a envoyée ou l'a retirée : celui-ci suit, sans rien écrire par-dessus
+// Un autre onglet a changé la playlist à l'écran, l'a envoyée ou l'a retirée : celui-ci suit sans rien écrire, ni playlist
+// ni réglage : les siens sont peut-être plus vieux
 function follow(playlist) {
   clearTimeout(saving); saving = 0;
-  if (!playlist) { rows = []; leave(); return; }
-  load(settings.current, playlist);
+  if (playlist) load(settings.current, playlist); else load("", { platform: settings.platform, rows: [], made: null });
   go();
   fillFields();
   status("");
@@ -777,13 +780,14 @@ function newList(lines, { name = "", aiLines = {}, aiSpares = [], keepText = !li
   saveWork();
   rows = lines.map(l => names[l] ? { ...newRow(l), name: names[l] } : newRow(l));
   made = null;
-  save({ current: "", kin: "", plName: name, albumMode, aiLines, aiSpares, ...(!keepText && { tracks: "", textAlbums: false }) });
+  save({ current: "", kin: "", gone: [], plName: name, albumMode, aiLines, aiSpares, ...(!keepText && { tracks: "", textAlbums: false }) });
   fillFields();
   saveRows();
 }
+// Range la playlist à l'écran ; sans place pour elle, la personne choisit de la perdre ou de rester
+const canLeave = () => { saveWork(); return !rows.length || keptOk || confirm(t("leaveFull")); };
 function leave() {
-  saveWork();
-  if (rows.length && !keptOk && !confirm(t("leaveFull"))) return;
+  if (!canLeave()) return;
   newList([]);
   status("");
   go();
@@ -799,10 +803,11 @@ async function showList(intro = "", kind = "", hold = false) {
 }
 
 // Un autre service, choisi sur la playlist, cherche les mêmes titres. Chaque service garde la sienne, avec son nom et ses choix :
-// y revenir la rend, avec les titres ajoutés entre-temps.
+// y revenir la rend, avec les titres ajoutés entre-temps, sans ceux qu'on y avait enlevés.
 function switchTo(platform) {
-  saveWork();
-  const { current, kin } = settings, untouched = !started() && unsearched() === rows.length, aiLines = { ...settings.aiLines };
+  if (!canLeave()) return;
+  const { current, kin, albumMode } = settings, aiLines = { ...settings.aiLines };
+  const textOf = p => p.rows.map(r => unpack(r).input).map(input => own(p).aiLines[input] || input).join("\n"), text = textOf({ rows, aiLines });
   const list = rows.map(r => {
     const input = abroad(r);
     if (aiLines[r.input] === false) aiLines[input] = false; // venu de Spotify : jamais envoyé à une IA
@@ -811,15 +816,16 @@ function switchTo(platform) {
   save({ platform });
   status("");
   if (!rows.length) { render(); return; }
-  const key = disk.keys(KEPT_KEY).find(k => { const p = k !== current && disk.read(k); return p && p.kin === kin && p.platform === platform; });
-  if (key) {
-    if (untouched) disk.remove(current); // rien n'y a encore été fait
-    load(key, disk.read(key));
-    const had = new Set(rows.map(r => r.line));
-    rows.push(...list.filter(r => !had.has(r.line)));
-    save({ aiLines: { ...aiLines, ...settings.aiLines } });
+  const others = disk.keys(KEPT_KEY).filter(key => key !== current).map(key => ({ key, p: disk.read(key) })).filter(({ p }) => p && p.platform === platform);
+  // Celles d'une version précédente n'ont pas de « kin » : leur texte les reconnaît
+  const twin = others.find(({ p }) => p.kin === kin) || others.find(({ p }) => !p.kin && own(p).albumMode === albumMode && textOf(p) === text);
+  if (twin) {
+    load(twin.key, twin.p);
+    const had = new Set([...rows.map(r => r.line), ...settings.gone]);
+    if (twin.p.kin) rows.push(...list.filter(r => !had.has(r.line))); else rows.forEach((r, i) => { r.line = list[i].line; });
+    save({ kin, aiLines: { ...aiLines, ...settings.aiLines } });
   } else {
-    save({ current: untouched ? current : "", aiLines });
+    save({ current: "", gone: [], aiLines });
     rows = list;
     made = null;
   }
@@ -1012,7 +1018,8 @@ function replaceRow(row, other, ai) {
   rows.splice(rows.indexOf(row), 1, ...(!other || twice ? [] : [other]));
   const aiLines = { ...settings.aiLines };
   delete aiLines[row.input];
-  if (ai) { aiLines[other.input] = other.proposed || other.input; other.line = row.line; } // la même place dans la playlist
+  if (ai) aiLines[other.input] = other.proposed || other.input;
+  if (!other || twice) save({ gone: [...settings.gone, row.line] }); else other.line = row.line; // la même place dans la playlist
   save({ aiLines });
   renderBar();
   saveSoon();
@@ -1091,7 +1098,8 @@ function renderMine(panel = $("mineDialog").open) {
   if (!panel) return;
   $("mineAll").replaceChildren(...all.map(line).map(({ p, x, open }) => {
     const forget = el("button", { type: "button", className: "round press forget", ariaLabel: t("forget"), title: t("forget"), onclick: () => {
-      if (!confirm(t(p.sent ? "forgetAsk" : "forgetDraft", { x }))) return;
+      const also = p.asleep.map(key => disk.read(key)).filter(d => d.rows.some(r => unpack(r).state !== "todo") || d.plName && d.plName !== p.name).map(d => labelOf(d.platform));
+      if (!confirm(t(p.sent ? "forgetAsk" : "forgetDraft", { x }) + (also.length ? "\n\n" + t("forgetAlso", { x: [...new Set(also)].join(", ") }) : ""))) return;
       for (const key of [p.key, ...p.asleep]) disk.remove(key);
       renderMine();
       renderCount();
@@ -1191,7 +1199,7 @@ async function fixRow(row, [input]) {
 
 function removeRow(row) {
   replaceRow(row);
-  if (rows.length) { showList(); return; }
+  if (rows.length) { showList("", "", true); return; } // une recherche arrêtée le reste
   if (!started()) disk.remove(settings.current);
   leave();
 }
@@ -1352,6 +1360,7 @@ async function openFile(file) {
   }
   const list = parseM3U(text);
   if (!list.size) { status(t("fileKo"), "bad"); return; }
+  if (!canLeave()) return;
   newList([...list.keys()], { keepText: true, albumMode: false, name: file.name.replace(/\.(m3u8?|txt)$/i, ""), names: Object.fromEntries([...list].map(([line, { name }]) => [line, name])), aiLines: Object.fromEntries([...list].filter(([, { own }]) => !own).map(([line]) => [line, false])) });
   showList(t("fileOk", { n: list.size, f: file.name }));
 }
@@ -2241,7 +2250,11 @@ function start() {
     const now = disk.read(SETTINGS_KEY);
     if (now && e.key && e.key.startsWith(KEPT_KEY)) {
       if (!rows.length) { renderMine(); renderCount(); }
-      else if (e.key === settings.current && !busy) follow(e.newValue && disk.read(e.key));
+      else if (e.key === settings.current) {
+        const theirs = e.newValue && disk.read(e.key), bare = text => JSON.stringify({ ...JSON.parse(text), at: 0, seen: 0 });
+        if (busy) { if (theirs && busy !== "create") ({ made } = theirs); } // envoyée là-bas pendant qu'ici ça cherche : c'est la même
+        else if (!theirs || !e.oldValue || bare(e.oldValue) !== bare(e.newValue)) follow(theirs);
+      }
     }
     if (e.key !== SETTINGS_KEY) return;
     if (!now || !e.newValue) { // tout effacé : cet onglet n'écrit plus rien, même au milieu d'une recherche, et repart de zéro

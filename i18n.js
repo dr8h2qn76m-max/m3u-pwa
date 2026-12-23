@@ -1,6 +1,7 @@
 // Textes de l'app. {x}, {n}... sont remplacés par l'app. Un texte absent s'affiche en français.
 const I18N = {
   FR: {
+    forgetAlso: "Ce que tu avais préparé pour {x} s'efface aussi.",
     leaveFull: "Plus de place sur cet appareil : cette playlist ne sera pas gardée. Pour ne pas la perdre, annule, puis touche « Exporter .m3u ». Quitter quand même ?",
     remove: "Enlever",
     todoHint: "Touche un titre pour le changer ou l'enlever.",
@@ -188,6 +189,7 @@ const I18N = {
     costMaybe: "L'envoi interrompu peut être facturé."
   },
   EN: {
+    forgetAlso: "What you had prepared for {x} is removed too.",
     leaveFull: "No room left on this device: this playlist will not be kept. To avoid losing it, cancel, then tap “Export .m3u”. Leave anyway?",
     remove: "Remove",
     todoHint: "Tap a track to change or remove it.",
@@ -375,6 +377,7 @@ const I18N = {
     costMaybe: "The interrupted request may be charged."
   },
   CA: {
+    forgetAlso: "El que havies preparat per a {x} també s'esborra.",
     leaveFull: "No queda espai en aquest dispositiu: aquesta playlist no es desarà. Per no perdre-la, cancel·la i toca «Exportar .m3u». Vols sortir igualment?",
     remove: "Treure",
     todoHint: "Toca un títol per canviar-lo o treure'l.",
@@ -562,6 +565,7 @@ const I18N = {
     costMaybe: "L'enviament interromput es pot facturar."
   },
   ES: {
+    forgetAlso: "Lo que habías preparado para {x} también se borra.",
     leaveFull: "No queda espacio en este dispositivo: esta playlist no se guardará. Para no perderla, cancela y toca «Exportar .m3u». ¿Salir de todos modos?",
     remove: "Quitar",
     todoHint: "Toca un título para cambiarlo o quitarlo.",
@@ -749,6 +753,7 @@ const I18N = {
     costMaybe: "El envío interrumpido puede facturarse."
   },
   DE: {
+    forgetAlso: "Was du für {x} vorbereitet hattest, wird auch gelöscht.",
     leaveFull: "Auf diesem Gerät ist kein Platz mehr: Diese Playlist wird nicht behalten. Um sie nicht zu verlieren, brich ab und tippe auf „.m3u exportieren“. Trotzdem verlassen?",
     remove: "Entfernen",
     todoHint: "Tippe auf einen Titel, um ihn zu ändern oder zu entfernen.",
