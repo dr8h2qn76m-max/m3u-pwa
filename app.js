@@ -33,6 +33,7 @@ const DEFAULTS = {
   lang: "", platform: "spotify", tracks: "", textAlbums: false, // le texte de l'accueil, et son mode album
   current: "", kin: "", gone: [], plName: "", albumMode: false, // la playlist à l'écran : sa clé dans « Mes playlists », ses jumelles, les lignes qu'elle a perdues, son nom
   spClientId: "", ytClientId: "", qToken: "", qAppId: "798273057", dzReady: false, // le favori de Deezer a déjà servi ici
+  server: { qobuz: false, google: "" }, // ce que le serveur permet : askServer
   aiPrompt: "", aiCount: 30, aiSource: "free", claudeKey: "", aiModels: {}, aiEfforts: {},
   aiLines: {}, aiSpares: [] // ses lignes venues d'une IA, { la ligne : telle que l'IA l'a écrite }, et leurs titres de réserve ; false : venue de Spotify
 };
@@ -169,7 +170,7 @@ async function readBody(res) {
 }
 
 // ---------------------------------------------------------------- Connexions
-// Aucun mot de passe ni « Client Secret » ne passe par l'app.
+// Aucun « Client Secret » ne passe par l'app. Un seul mot de passe y passe, celui de Qobuz, si le serveur le permet : loginQobuz.
 //   Spotify et OpenRouter : code + PKCE. Google : token d'environ 1 h.
 const LOGIN = {
   spotify: {
@@ -182,7 +183,8 @@ const LOGIN = {
     }
   },
   ytmusic: {
-    url: "https://accounts.google.com/o/oauth2/v2/auth", site: "Google", ownId: true, note: "googleIntro", clientId: () => settings.ytClientId || GOOGLE_CLIENT_ID,
+    url: "https://accounts.google.com/o/oauth2/v2/auth", site: "Google", ownId: true, clientId: () => settings.ytClientId || GOOGLE_CLIENT_ID || settings.server.google,
+    get note() { return oneTap("ytmusic") ? "googleNote" : "googleIntro"; },
     query: () => ({ client_id: LOGIN.ytmusic.clientId(), redirect_uri: pageUrl(), scope: "https://www.googleapis.com/auth/youtube", response_type: "token" }),
     finish: get => disk.write(authKey("ytmusic"), { token: get("access_token"), exp: Date.now() + (Number(get("expires_in") || 3600) - 60) * 1000 })
   },
@@ -201,7 +203,7 @@ const LOGIN = {
     }
   },
   // Une clé collée par la personne : key est le réglage, et le champ, où elle vit
-  qobuz: { key: "qToken", note: "qobuzOnce" },
+  qobuz: { key: "qToken", get note() { return settings.server.qobuz ? "qobuzPassOnce" : "qobuzOnce"; } },
   // Relié tant que son onglet est ouvert : rien à garder
   deezer: { live: () => !!bridge && !bridge.page.closed, end: leaveDeezer, get note() { return settings.dzReady ? "deezerAgain" : "deezerNote"; }, go: () => settings.dzReady && openDeezer() },
   claude: { key: "claudeKey" }
@@ -380,7 +382,8 @@ const api = (name, url, body, method = body ? "POST" : "GET") => call(name, meth
 
 const askQobuz = (path, params, post, token = settings.qToken, appId = settings.qAppId) => {
   const target = "https://www.qobuz.com/api.json/0.2" + path + (post ? "" : "?" + new URLSearchParams(params));
-  const headers = { "X-App-Id": appId, "X-User-Auth-Token": token };
+  const headers = { "X-App-Id": appId };
+  if (token) headers["X-User-Auth-Token"] = token;
   if (post) headers["Content-Type"] = "application/x-www-form-urlencoded";
   return request(PROXY + "/?url=" + encodeURIComponent(target), { method: post ? "POST" : "GET", headers, body: post ? String(new URLSearchParams(params)) : undefined });
 };
@@ -1892,12 +1895,12 @@ function openWithPlan(event) {
 
 // ---------------------------------------------------------------- Affichage
 function renderAccount() {
-  const name = settings.platform, easy = oneTap(name);
+  const name = settings.platform, { note, site } = LOGIN[name];
   $("account").hidden = isConnected(name);
   $("accountOk").hidden = !isConnected(name);
   $("accountOk").lastElementChild.textContent = linkedTo(name);
   $("btnAccount").lastElementChild.textContent = t("connect", { x: service().label });
-  $("accountText").textContent = easy ? t("loginNote", { x: LOGIN[name].site }) : LOGIN[name].note ? t(LOGIN[name].note, { x: t("connect", { x: service().label }) }) : "";
+  $("accountText").textContent = note ? t(note, { x: t("connect", { x: service().label }) }) : oneTap(name) ? t("loginNote", { x: site }) : "";
   document.querySelectorAll("[data-account]").forEach(box => {
     box.checked = isConnected(box.dataset.account);
     box.closest(".opt").querySelector("small").textContent = t(box.checked ? "accountOn" : "accountOff");
@@ -2022,6 +2025,7 @@ function openLink(name, why = "", next = "") {
   $("qobuzHome").hidden = !navigator.standalone; // l'app de l'écran d'accueil d'un iPhone a son propre rangement, à part de Safari
   $("qobuzOn").hidden = !on;
   show($("keyStatus"), "");
+  show($("passStatus"), "");
   $("googleKey").open = !!settings.ytClientId;
   if (on && name === "qobuz") drawQr();
   $("btnCopyLink").textContent = t("copyLink");
@@ -2037,9 +2041,17 @@ function openLink(name, why = "", next = "") {
   $("deezerCarry").hidden = !rows.length;
   $("btnLostBookmark").hidden = !settings.dzReady;
   $("qToken").value = "";
+  showWays();
+  if (name === "qobuz") askServer(); // l'app d'un écran d'accueil reste ouverte des jours
   $("qToken").placeholder = t("qobuzHere");
   $("ytClientId").value = settings.ytClientId;
   openPanel("linkDialog");
+}
+
+// Relier Qobuz : le mot de passe d'abord, si le serveur le permet. Sans lui, l'autre façon est la seule : elle est ouverte
+function showWays() {
+  $("qobuzForm").hidden = !settings.server.qobuz;
+  $("qobuzWays").open = !settings.server.qobuz || !!$("qToken").value;
 }
 
 // Une clé d'IA ou un mot de passe collés là par erreur ne partent nulle part
@@ -2056,15 +2068,17 @@ const dragText = () => t("qobuzDrag", { x: /Mac/.test(navigator.platform) ? "Cmd
 
 // Une clé n'est gardée qu'une fois acceptée par Qobuz, à qui l'app fait chercher un titre
 let qobuzTurn = 0; // « Tout effacer » pendant la vérification l'annule
+const lockQobuz = on => { $("btnQobuz").disabled = $("btnQobuzPass").disabled = on; };
 async function takeQobuz(token, appId = DEFAULTS.qAppId) {
   const turn = ++qobuzTurn;
   const here = $("linkDialog").open && !$("qobuzOff").hidden;
   const tell = (message, kind) => { if (here) show($("keyStatus"), message, kind); else status(message, kind); };
-  $("btnQobuz").disabled = true;
+  lockQobuz(true);
+  $("qobuzWays").open = true; // là où « tell » écrit
   tell(t("qobuzChecking"));
   const code = await askQobuz("/track/search", { query: "a", limit: 1 }, false, token, appId).then(res => res.status, () => 0);
   if (turn !== qobuzTurn) return;
-  $("btnQobuz").disabled = false;
+  lockQobuz(false);
   if (code !== 200) {
     const refused = code === 401 || code === 400; // la clé, ou son « App ID »
     if (!here) {
@@ -2072,6 +2086,7 @@ async function takeQobuz(token, appId = DEFAULTS.qAppId) {
       openLink("qobuz", "", (disk.read(PENDING_KEY) || {}).next);
       $("qobuzOff").hidden = false; // un compte déjà relié le reste, et cacherait le refus
       $("qobuzOn").hidden = true;
+      $("qobuzWays").open = true;
       $("qToken").value = token;
       $("qAppId").value = appId;
     }
@@ -2081,6 +2096,36 @@ async function takeQobuz(token, appId = DEFAULTS.qAppId) {
   }
   save({ qToken: token, qAppId: appId });
   arrived("qobuz");
+}
+
+// Qobuz par e-mail et mot de passe. Il part une fois, dans le corps de la demande, et ne se garde nulle part. La clé vient de Qobuz
+// lui-même : elle se garde sans autre vérification
+async function loginQobuz() {
+  const email = $("qEmail").value.trim(), password = $("qPass").value, box = $("passStatus"), appId = DEFAULTS.qAppId;
+  if (!email || !password) { show(box, t("qobuzPassEmpty"), "bad"); return; }
+  const turn = ++qobuzTurn;
+  lockQobuz(true);
+  show(box, t("qobuzChecking"));
+  const { code, token } = await askQobuz("/user/login", { email, password, app_id: appId }, true, "", appId)
+    .then(async res => ({ code: res.status, token: (await readBody(res)).data.user_auth_token })).catch(() => ({}));
+  if (turn !== qobuzTurn) return;
+  lockQobuz(false);
+  if (!$("qPass").value) return; // panneau fermé entre-temps : la personne y a renoncé
+  if (token) { save({ qToken: token, qAppId: appId }); arrived("qobuz"); return; }
+  show(box, code === 429 ? t("slowLater", { x: "Qobuz" }) : t([400, 401].includes(code) ? "qobuzPassBad" : "qobuzPassDown"), "bad");
+}
+
+// Ce que le serveur permet se règle chez lui : la connexion Qobuz par mot de passe, et l'identifiant Google, public, de YouTube
+// Music. L'app suit sans nouvelle version. Muet, il ne change rien ; un serveur d'avant répond par du texte, et ne permet rien.
+async function askServer() {
+  const res = await fetch(PROXY + "/?reglages").catch(() => null);
+  if (!res || !res.ok) return;
+  const { qobuz, google } = await res.json().catch(() => ({}));
+  const server = { qobuz: qobuz === true, google: /^[\w-]+\.apps\.googleusercontent\.com$/.test(google) ? google : "" };
+  if (JSON.stringify(server) === JSON.stringify(settings.server)) return;
+  save({ server });
+  renderAccount();
+  showWays();
 }
 
 // Un compte relié sans quitter l'app, ou par un favori : elle montre ce service, sauf au milieu d'un travail, et ce qui l'attendait repart
@@ -2119,7 +2164,7 @@ function drawQr() {
 
 function openSettings() {
   $("boxSpotifyId").hidden = !!SPOTIFY_CLIENT_ID;
-  $("btnGoogleId").hidden = !!GOOGLE_CLIENT_ID;
+  $("btnGoogleId").hidden = !!(GOOGLE_CLIENT_ID || settings.server.google) && !settings.ytClientId; // le sien passe avant : il doit pouvoir se corriger
   $("spClientId").value = settings.spClientId;
   openPanel("settingsDialog");
   renderAccount();
@@ -2129,16 +2174,17 @@ function wipe() {
   if (!confirm(t("wipeConfirm"))) return;
   leaveDeezer();
   newList([]);
-  const lang = settings.lang;
+  const { lang, server } = settings;
   qobuzTurn++;
-  $("btnQobuz").disabled = false;
+  lockQobuz(false);
   disk.remove(SETTINGS_KEY); // d'abord : un autre onglet ouvert cesse alors d'écrire
   disk.keys("m3u_").forEach(k => disk.remove(k));
   try { sessionStorage.clear(); } catch { /* stockage bloqué */ }
-  Object.assign(settings, DEFAULTS, { lang, aiModels: {}, aiEfforts: {} });
+  Object.assign(settings, DEFAULTS, { lang, server, aiModels: {}, aiEfforts: {} });
   delete modelLists.claude;
   searchCache.clear(); openedAlbums.clear(); cacheChanged = false;
   fillFields();
+  $("qEmail").value = "";
   $("settingsDialog").close();
   go();
   render();
@@ -2279,7 +2325,8 @@ function start() {
     save({ aiCount: aiCount() }); // au clavier, Safari ferme le panneau sans dire que le nombre a changé
     renderCount();
   });
-  on("linkDialog", "close", () => { $("qr").replaceChildren(); renderAccount(); });
+  on("qobuzForm", "submit", e => { e.preventDefault(); loginQobuz(); });
+  on("linkDialog", "close", () => { $("qPass").value = ""; $("qr").replaceChildren(); renderAccount(); });
   for (const id of ["spClientId", "ytClientId"]) on(id, "change", e => {
     save({ [id]: e.target.value.trim() || DEFAULTS[id] });
     disk.remove("m3u_" + id); // la copie laissée par l'ancienne version
@@ -2300,6 +2347,7 @@ function start() {
   bend($("dock"), "bendDock");
   if (made && made.sent.length) status(t("unsure", { x: service().label, n: made.sent.length }), "bad");
   else if (toSearch() && unsearched() < rows.length) status(t("kept"));
+  askServer();
   receiveQobuz();
   askOpener();
   finishLogin();

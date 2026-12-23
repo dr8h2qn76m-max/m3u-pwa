@@ -1,6 +1,15 @@
 // Textes de l'app. {x}, {n}... sont remplacés par l'app. Un texte absent s'affiche en français.
 const I18N = {
   FR: {
+    qobuzMail: "E-mail Qobuz",
+    qobuzPass: "Mot de passe Qobuz",
+    qobuzPassOnce: "À faire une seule fois, avec ton e-mail et ton mot de passe Qobuz.",
+    qobuzPassInfo: "Ton mot de passe part chez Qobuz en passant par le serveur de l'app. L'app ne le garde pas : elle garde seulement la clé que Qobuz donne en échange, sur cet appareil.",
+    qobuzPassEmpty: "Écris ton e-mail et ton mot de passe Qobuz.",
+    qobuzPassBad: "Qobuz refuse. Vérifie ton e-mail et ton mot de passe. S'ils sont justes, touche « Une autre façon de se connecter », plus bas.",
+    qobuzPassDown: "Qobuz ne répond pas. Réessaie dans un instant.",
+    qobuzWays: "Une autre façon de se connecter",
+    googleNote: "Tu te connectes chez Google, qui prévient que l'app n'est pas validée. C'est normal : « Paramètres avancés », puis le lien tout en bas.",
     forgetAlso: "Ce que tu avais préparé pour {x} s'efface aussi.",
     leaveFull: "Plus de place sur cet appareil : cette playlist ne sera pas gardée. Pour ne pas la perdre, annule, puis touche « Exporter .m3u ». Quitter quand même ?",
     remove: "Enlever",
@@ -189,6 +198,15 @@ const I18N = {
     costMaybe: "L'envoi interrompu peut être facturé."
   },
   EN: {
+    qobuzMail: "Qobuz email",
+    qobuzPass: "Qobuz password",
+    qobuzPassOnce: "Do this once, with your Qobuz email and password.",
+    qobuzPassInfo: "Your password goes to Qobuz through the app's server. The app does not keep it: it only keeps the key Qobuz gives in return, on this device.",
+    qobuzPassEmpty: "Enter your Qobuz email and password.",
+    qobuzPassBad: "Qobuz refuses. Check your email and password. If they are right, choose “Another way to connect” below.",
+    qobuzPassDown: "Qobuz is not answering. Try again in a moment.",
+    qobuzWays: "Another way to connect",
+    googleNote: "You log in with Google, which warns that the app is not verified. This is normal: “Advanced”, then the link at the very bottom.",
     forgetAlso: "What you had prepared for {x} is removed too.",
     leaveFull: "No room left on this device: this playlist will not be kept. To avoid losing it, cancel, then tap “Export .m3u”. Leave anyway?",
     remove: "Remove",
@@ -377,6 +395,15 @@ const I18N = {
     costMaybe: "The interrupted request may be charged."
   },
   CA: {
+    qobuzMail: "Correu de Qobuz",
+    qobuzPass: "Contrasenya de Qobuz",
+    qobuzPassOnce: "Es fa un sol cop, amb el teu correu i la teva contrasenya de Qobuz.",
+    qobuzPassInfo: "La contrasenya va a Qobuz passant pel servidor de l'app. L'app no la desa: només desa la clau que Qobuz dona a canvi, en aquest dispositiu.",
+    qobuzPassEmpty: "Escriu el teu correu i la teva contrasenya de Qobuz.",
+    qobuzPassBad: "Qobuz ho rebutja. Comprova el correu i la contrasenya. Si són correctes, toca «Una altra manera de connectar-se», més avall.",
+    qobuzPassDown: "Qobuz no respon. Torna-ho a provar d'aquí a un moment.",
+    qobuzWays: "Una altra manera de connectar-se",
+    googleNote: "Et connectes a Google, que avisa que l'app no està verificada. És normal: «Configuració avançada», i després l'enllaç de baix de tot.",
     forgetAlso: "El que havies preparat per a {x} també s'esborra.",
     leaveFull: "No queda espai en aquest dispositiu: aquesta playlist no es desarà. Per no perdre-la, cancel·la i toca «Exportar .m3u». Vols sortir igualment?",
     remove: "Treure",
@@ -565,6 +592,15 @@ const I18N = {
     costMaybe: "L'enviament interromput es pot facturar."
   },
   ES: {
+    qobuzMail: "Correo de Qobuz",
+    qobuzPass: "Contraseña de Qobuz",
+    qobuzPassOnce: "Se hace una sola vez, con tu correo y tu contraseña de Qobuz.",
+    qobuzPassInfo: "Tu contraseña va a Qobuz pasando por el servidor de la app. La app no la guarda: solo guarda la clave que Qobuz da a cambio, en este dispositivo.",
+    qobuzPassEmpty: "Escribe tu correo y tu contraseña de Qobuz.",
+    qobuzPassBad: "Qobuz lo rechaza. Comprueba tu correo y tu contraseña. Si son correctos, toca «Otra forma de conectarse», más abajo.",
+    qobuzPassDown: "Qobuz no responde. Inténtalo de nuevo en un momento.",
+    qobuzWays: "Otra forma de conectarse",
+    googleNote: "Te conectas en Google, que avisa de que la app no está verificada. Es normal: «Configuración avanzada», y después el enlace de abajo del todo.",
     forgetAlso: "Lo que habías preparado para {x} también se borra.",
     leaveFull: "No queda espacio en este dispositivo: esta playlist no se guardará. Para no perderla, cancela y toca «Exportar .m3u». ¿Salir de todos modos?",
     remove: "Quitar",
@@ -753,6 +789,15 @@ const I18N = {
     costMaybe: "El envío interrumpido puede facturarse."
   },
   DE: {
+    qobuzMail: "Qobuz-E-Mail",
+    qobuzPass: "Qobuz-Passwort",
+    qobuzPassOnce: "Nur einmal nötig, mit deiner Qobuz-E-Mail und deinem Passwort.",
+    qobuzPassInfo: "Dein Passwort geht über den Server der App an Qobuz. Die App speichert es nicht: Sie behält nur den Schlüssel, den Qobuz dafür gibt, auf diesem Gerät.",
+    qobuzPassEmpty: "Gib deine Qobuz-E-Mail und dein Passwort ein.",
+    qobuzPassBad: "Qobuz lehnt ab. Prüfe E-Mail und Passwort. Wenn beides stimmt, tippe unten auf „Anders verbinden“.",
+    qobuzPassDown: "Qobuz antwortet nicht. Versuche es gleich noch einmal.",
+    qobuzWays: "Anders verbinden",
+    googleNote: "Du meldest dich bei Google an, das vor der nicht überprüften App warnt. Das ist normal: „Erweitert“, dann der Link ganz unten.",
     forgetAlso: "Was du für {x} vorbereitet hattest, wird auch gelöscht.",
     leaveFull: "Auf diesem Gerät ist kein Platz mehr: Diese Playlist wird nicht behalten. Um sie nicht zu verlieren, brich ab und tippe auf „.m3u exportieren“. Trotzdem verlassen?",
     remove: "Entfernen",
