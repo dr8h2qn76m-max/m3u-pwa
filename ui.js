@@ -52,9 +52,10 @@ onDrag(".switch", (box, dx) => box.style.setProperty("--x", slid(box, dx)), (box
 });
 
 // Le choix à lentille : la lentille suit le doigt, le choix se fait au lâcher
-const under = (seg, e) => { const r = seg.getBoundingClientRect(), n = seg.querySelectorAll("button").length; return between(0, (e.clientX - r.left - 4) / ((r.width - 8) / n) - 0.5, n - 1); };
+const choices = seg => [...seg.querySelectorAll("button:not([hidden])")];
+const under = (seg, e) => { const r = seg.getBoundingClientRect(), n = choices(seg).length; return between(0, (e.clientX - r.left - 4) / ((r.width - 8) / n) - 0.5, n - 1); };
 onDrag(".seg", (seg, dx, dy, e) => { if (!seg.querySelector("button:disabled")) seg.style.setProperty("--x", under(seg, e)); }, (seg, dx, dy, dropped, e) => {
-  const button = seg.querySelectorAll("button")[Math.round(under(seg, e))];
+  const button = choices(seg)[Math.round(under(seg, e))];
   if (dropped) button.click();
   seg.style.removeProperty("--x");
 });

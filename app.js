@@ -71,7 +71,23 @@ const onHome = () => document.body.dataset.screen === "home";
 function go(screen) {
   if (document.body.dataset.screen !== screen) glide($("cover"), () => { document.body.dataset.screen = screen; scrollTo(0, 0); });
   renderCount();
+  trail();
 }
+
+// Le geste « retour » du téléphone ramène de la playlist à l'accueil, au lieu de quitter l'app : elle a sa place dans l'historique
+let leaving = false; // l'app vient de rendre cette place elle-même
+function trail() {
+  const there = history.state === "list";
+  if (leaving || onHome() !== there) return;
+  if (there) { leaving = true; history.back(); } else history.pushState("list", "");
+}
+addEventListener("popstate", () => {
+  const open = document.querySelector("dialog[open]");
+  if (leaving || onHome()) leaving = false;
+  else if (open) open.close();
+  else if (!busy) { status(""); go("home"); }
+  trail();
+});
 
 // Une seule opération à la fois : évite les playlists en double si on appuie deux fois
 let busy = ""; // "", "ai", "check", "create" ou "other"
@@ -92,14 +108,12 @@ function renderBar() {
   const home = onHome(), idle = !busy || busy === "other", writing = home && idle, done = !home && !busy && started(), todo = toSearch(), n = leftTracks().length, gone = droppedTracks().length, update = changed(), text = $("tracks").value.trim();
   const shown = {
     btnStop: !idle, btnFile: writing && !text, btnClear: writing && !!text, wish: writing && !!text,
-    btnCheck: idle && (home || todo > 0), btnCreate: !home && idle && rows.length > 0 && (started() ? update : n > 0 || (!made && !todo)),
+    btnCheck: idle && (home ? !!text : todo > 0), btnCreate: !home && idle && rows.length > 0 && (started() ? update : n > 0 || (!made && !todo)),
     openPlaylist: done && !(todo && update), btnNew: done && !update
   };
   for (const id in shown) $(id).hidden = !shown[id];
-  const label = $("btnCheck").lastElementChild;
-  $("btnCheck").className = home && !text ? "round send press idle" : "go press";
-  label.className = home && !text ? "sr" : "";
-  label.textContent = home ? nextStep(todo) : t("resume", { n: todo });
+  $("btnCheck").className = "go press" + (home && !isConnected(settings.platform) ? " second" : ""); // la connexion passe avant
+  $("btnCheck").textContent = home ? nextStep(todo) : t("resume", { n: todo });
   const chosen = chosenTracks().length, x = service().label;
   $("btnCreate").disabled = !!busy || !(started() ? chosen : n);
   $("btnCreate").className = "go press" + (todo ? " second" : "");
@@ -109,7 +123,7 @@ function renderBar() {
   if (started()) $("openPlaylist").href = made.url;
   // Sous le nom : ce que la playlist deviendra, puis où elle est
   const changes = [gone && t("toDrop", { n: gone }), n && t("toAdd", { n }), renamed() && t("toRename")].filter(Boolean).join(", ");
-  $("summary").textContent = started() && (update || !todo) ? changes || t("inX", { n: made.done.length, x }) : chosen ? t("forX", { n: chosen, x }) : "";
+  $("summary").textContent = started() && (update || !todo) ? changes || t("inX", { n: made.done.length, x }) : [chosen && t("forX", { n: chosen, x }), ...["check", "none"].map(s => [s, rows.filter(r => r.state === s).length]).map(([s, n]) => n && t(s === "check" ? "doubt" : "missing", { n }))].filter(Boolean).join(", ");
   $("summary").className = done && update ? "todo" : done && !todo ? "done" : "";
   const bar = Object.keys(shown).filter(id => shown[id]).join();
   if (lastBar && bar !== lastBar) { $("dock").classList.remove("beat"); void $("dock").offsetWidth; $("dock").classList.add("beat"); }
@@ -119,7 +133,7 @@ function renderBar() {
 // Le bouton de l'accueil dit ce qu'il va faire
 function nextStep(todo) {
   const n = $("tracks").value.split(/\r?\n/).filter(l => l.trim()).length, albums = albumsWanted();
-  if (asks()) return t(albums ? "generateAlbums" : "generateN", { n: aiCount() });
+  if (asks()) return settings.aiSource === "plan" ? t("askMine") : t(albums ? "generateAlbums" : "generateN", { n: aiCount() });
   if (rows.length) return todo ? t("resume", { n: todo }) : t("seeList"); // la liste n'a pas changé
   return n ? t(albums ? "checkAlbums" : "checkN", { n }) : t("check");
 }
@@ -261,7 +275,7 @@ async function finishLogin() {
     if (get("error")) throw new Error(get("error"));
     await LOGIN[pending.name].finish(get, pending);
   } catch (e) {
-    status(t("loginKo", { x: labelOf(pending.name), e: e.message }), "bad");
+    status(e.code === 403 ? e.message : t("loginKo", { x: labelOf(pending.name), e: e.message }), "bad");
     return;
   }
   await linked(pending.name, pending.next);
@@ -333,7 +347,8 @@ async function call(name, write, send) {
     if (res.status >= 500) throw new ApiError(t("down", { x: label, e: message }), res.status);
     if (/youtubeSignupRequired/.test(why)) throw new ApiError(t("ytSignup"), 403);
     if (res.status === 401 && LOGIN[name].key) logout(name); // une clé morte ne laisse pas croire que le compte est relié
-    if (refusals[res.status]) throw new ApiError(t(refusals[res.status], { e: message }), res.status);
+    // Spotify dit « not registered » d'un compte à ajouter ; toute autre raison se lit à la suite
+    if (refusals[res.status]) throw new ApiError(t(refusals[res.status]) + (res.status === 403 && !/regist/i.test(reason) ? ` (${message})` : ""), res.status);
     if (res.status === 401) {
       logout(name);
       throw new ApiError(t("needLogin", { x: label }), 401);
@@ -838,12 +853,18 @@ function sameList() {
 function replaceRow(row, other, ai) {
   const twice = !ai && rows.some(r => r !== row && r.input === other.input); // corrigée en un titre déjà présent
   rows.splice(rows.indexOf(row), 1, ...(twice ? [] : [other]));
-  $("tracks").value = rows.map(r => r.input).join("\n");
   if (made) made.lines = made.lines.map(l => l === row.input ? other.input : l);
   const aiLines = { ...settings.aiLines };
   delete aiLines[row.input];
   if (ai) aiLines[other.input] = other.proposed || other.input;
-  save({ tracks: $("tracks").value, aiLines, isList: true });
+  save({ aiLines });
+  listRows();
+}
+
+// Le champ de l'accueil suit les lignes de la playlist
+function listRows() {
+  $("tracks").value = rows.map(r => r.input).join("\n");
+  save({ tracks: $("tracks").value, isList: true });
   renderBar(); // le compte de l'accueil, caché ici, se refait en y revenant
   saveSoon();
 }
@@ -899,13 +920,14 @@ function showSleeve(i) {
 
 // Les titres à regarder d'abord ; l'ordre de la playlist, lui, reste celui de la liste
 function renderResults() {
-  const groups = [["check", t("gCheck"), t("gCheckHint")], ["none", t("gNone"), t("gNoneHint")], ["ok", t("gOk"), ""]].map(g => [...g, rows.filter(r => r.state === g[0])]).filter(g => g[3].length);
+  const groups = [["check", t("gCheck"), t("gCheckHint")], ["ok"], ["none", t("gNone", { x: service().label }), t("gNoneHint")]].map(g => ({ state: g[0], title: g[1], hint: g[2], some: rows.filter(r => r.state === g[0]) })).filter(g => g.some.length);
   $("results").hidden = !groups.length;
   const shown = new Map([...$("results").querySelectorAll("li > img")].filter(img => tones.has(img.src)).map(img => [img.src, img]));
-  $("results").replaceChildren(...groups.flatMap(([state, title, hint, some]) => {
+  $("results").replaceChildren(...groups.flatMap(({ state, title, hint, some }) => {
     const list = el("ul", { className: state }, ...some.map(row => renderRow(row, shown)));
-    return state === "ok" && groups.length === 1 ? [list] : [el("h2", {}, `${title} (${some.length})`, ...(hint ? [el("small", { textContent: hint })] : [])), list];
-  }), pill(t("addMore"), () => openAi(true), { id: "btnMore", disabled: !!busy }));
+    return title ? [el("h2", {}, neat(`${title} (${some.length})`), el("small", { textContent: neat(hint) })), list] : [list];
+  }), el("div", { id: "more" }, el("div", { className: "links" },
+    pill(t(albumsWanted() ? "addOneAlbum" : "addOne"), addRow, { id: "btnOne", disabled: !!busy }), pill(t("addMore"), () => openAi(true), { id: "btnMore", disabled: !!busy }))));
   renderCover();
   renderBar();
 }
@@ -941,7 +963,7 @@ const pill = (textContent, onclick, more) => el("button", { type: "button", clas
 function arrive(row) {
   if (row.state !== "ok") return;
   let list = $("results").querySelector("ul.ok");
-  if (!list) { list = el("ul", { className: "ok" }); $("btnMore").before(list); $("results").hidden = false; }
+  if (!list) { list = el("ul", { className: "ok" }); ($("results").querySelector("h2:has(+ .none)") || $("more")).before(list); $("results").hidden = false; }
   const item = renderRow(row);
   item.classList.add("in");
   list.insertBefore(item, [...list.children].find(other => Number(other.dataset.n) > Number(item.dataset.n)) || null);
@@ -973,7 +995,7 @@ function renderRow(row, shown = new Map()) {
   if (row.state !== "ok" || refused.length) {
     const links = el("div", { className: "links" });
     if (tracks.length) links.append(el("a", { className: "pill press", href: service().trackUrl(tracks[0].id), target: "_blank", rel: "noopener", textContent: t("listen") }));
-    links.append(pill(t("fix"), () => editRow(row, text, links)));
+    links.append(pill(t("fix"), () => askTitle(links, t("fix"), row.input, other => replaceRow(row, other, false))));
     text.append(links);
   }
   // La pochette donne sa couleur à l'interrupteur. Elle ne se charge qu'à l'approche de l'écran : une liste peut avoir mille titres
@@ -989,24 +1011,36 @@ function renderRow(row, shown = new Map()) {
   return item;
 }
 
-// Corrige un seul titre sans relancer toute la recherche
-function editRow(row, text, links) {
+// Un titre écrit à la main dans la playlist, cherché seul. spot : ce que le champ remplace ; put : où va la ligne trouvée
+function askTitle(spot, label, value, put) {
   const onkeydown = e => { if (e.key === "Enter") run(); };
-  const field = el("input", { type: "text", className: "field", ariaLabel: t("fix"), value: row.input, autocomplete: "off", enterKeyHint: "search", onkeydown });
+  const field = el("input", { type: "text", className: "field", ariaLabel: label, value, placeholder: albumsWanted() ? "" : t("oneHint"), autocomplete: "off", enterKeyHint: "search", onkeydown });
   const run = async () => {
     const input = field.value.trim();
     if (busy || !input) return;
     setBusy("other");
     status(t("checking", { n: 0, total: 1 }));
     try {
-      replaceRow(row, await findRow(input, false), false);
+      put(await findRow(input, false));
       setBusy("");
       renderResults();
       showSummary();
     } catch (e) { setBusy(""); status(e.message, "bad"); }
   };
-  links.replaceWith(field, el("div", { className: "links" }, pill(t("search"), run)));
-  field.focus();
+  spot.replaceWith(field, el("div", { className: "links" }, pill(t("search"), run)));
+  field.focus({ preventScroll: true });
+  showField();
+}
+
+// Le titre neuf va à la fin ; déjà là, il se montre seulement
+function addRow() {
+  let input = "";
+  askTitle($("more").firstChild, $("btnOne").textContent, "", row => {
+    ({ input } = row);
+    if (!rows.some(r => r.input === input)) rows.push(row);
+    listRows();
+    setTimeout(() => { const n = rows.findIndex(r => r.input === input) + 1, line = $("results").querySelector(`li[data-n="${n}"]`); if (line) line.scrollIntoView({ block: "center" }); });
+  });
 }
 
 async function changePick(row, index) {
@@ -1187,6 +1221,7 @@ function renderCount() {
   // Sous une demande, ce qui est réglé se lit et se touche ; sous une liste, l'IA ne fait qu'ajouter
   $("btnCount").hidden = !ask;
   $("btnCount").firstElementChild.textContent = t(albumsWanted() ? "nAlbums" : "nTracks", { n: aiCount() });
+  $("tracks").enterKeyHint = ask ? "go" : "enter";
   $("btnAi").children[1].textContent = !ask ? t("addMore") : src === "openrouter" ? labelOf(src) : t({ free: "viaFree", plan: "viaPlan", claude: "srcClaude" }[src]);
   growField();
   renderBar();
@@ -1223,7 +1258,7 @@ function showField() {
   if (panel) {
     const frame = panel.getBoundingClientRect(), foot = panel.querySelector(".foot"), top = frame.top + 20, bottom = Math.min(frame.bottom, foot ? foot.getBoundingClientRect().top : Infinity);
     if (box.top < top || box.bottom > bottom) panel.scrollTop += Math.min(box.top - top, (box.top + box.bottom - top - bottom) / 2);
-  } else if (field.matches("#results input")) scrollBy(0, Math.max(0, box.bottom + 8 - dockTop()));
+  } else if (field.matches("#results input")) scrollBy(0, Math.max(0, Math.min(box.top - 8, field.nextElementSibling.getBoundingClientRect().bottom + 8 - dockTop()))); // avec son bouton, s'il y tient
   else showCaret();
 }
 
@@ -1470,7 +1505,9 @@ function renderAi() {
   $("btnOpenRouter").textContent = isConnected("openrouter") ? t("disconnect") : t("connect", { x: "OpenRouter" });
   // La demande s'écrit à un seul endroit : sur l'accueil. Ici, seulement quand son champ tient déjà une liste
   const here = !asks();
-  $("aiTitle").textContent = t(here ? "aiTitle" : "aiSet");
+  const { part } = $("aiDialog").dataset, count = part === "count";
+  $("aiTitle").textContent = t(count ? albumsWanted() ? "howManyAlbums" : "howMany" : part === "source" ? "whichAi" : !here && plan ? "askMine" : "aiTitle");
+  if (AI[src] && AI[src].paid) $("aiPaid").open = true;
   $("aiPrompt").hidden = !here;
   $("aiAppendWrap").hidden = !hasList();
   renderAiCount();
@@ -1480,8 +1517,8 @@ function renderAi() {
   if (usable) loadModels(src);
   // Safari iOS coupe un texte qui change dans un pied collé pendant que le contenu change de hauteur : la mise en page passe d'abord
   void $("aiDialog").offsetHeight;
-  $("btnAiGo").textContent = t(plan ? "paste" : AI[src].paid ? "generatePaid" : here ? "generate" : "aiDone");
-  $("btnAiGo").disabled = src === "openrouter" && !isConnected("openrouter");
+  $("btnAiGo").textContent = t(count ? "aiDone" : plan ? "paste" : AI[src].paid ? "generatePaid" : here ? "generate" : "aiDone");
+  $("btnAiGo").disabled = !count && src === "openrouter" && !isConnected("openrouter");
 }
 
 function renderAiCount() {
@@ -1506,11 +1543,21 @@ function renderCost() {
   $("aiCost").textContent = m.price ? t("costMax", { c: dollars(sends * ((tokensIn * m.price[0] + room * m.price[1]) / 1e6 + (m.price[2] || 0))) }) : t("costUnknown");
 }
 
+// La clé Claude vient d'être saisie : la liste des modèles, demandée avec elle, dit si elle est bonne
+let keyTried = false;
+function tryClaude() {
+  if ($("claudeKey").value.trim() !== settings.claudeKey) delete modelLists.claude;
+  save({ claudeKey: $("claudeKey").value.trim() });
+  keyTried = !!settings.claudeKey;
+  aiStatus(keyTried ? "" : t("aiNoKey"), "bad");
+  renderAi();
+}
+
 async function loadModels(src) {
   if (!modelLists[src]) {
     $("aiModel").replaceChildren(el("option", { textContent: "..." }));
     try { modelLists[src] = await AI[src].models(); }
-    catch (e) { if (settings.aiSource === src) { $("aiModelBox").hidden = true; aiStatus(e.message, "bad"); } return; }
+    catch (e) { keyTried = false; if (settings.aiSource === src) { $("aiModelBox").hidden = true; aiStatus(e.message, "bad"); } return; }
     if (settings.aiSource !== src) return;
   }
   const groups = new Map();
@@ -1525,6 +1572,8 @@ async function loadModels(src) {
   // Par défaut, un modèle de prix moyen plutôt que le plus récent, souvent le plus cher
   const chosen = modelLists[src].find(m => m.id === settings.aiModels[src]) || modelLists[src].find(m => /sonnet/.test(m.id));
   if (chosen) $("aiModel").value = chosen.id;
+  if (keyTried) aiStatus(t("keyOk"));
+  keyTried = false;
   renderEfforts();
 }
 
@@ -1537,9 +1586,10 @@ function renderEfforts() {
   renderCost();
 }
 
-// append : « Garder ma liste »
-function openAi(append = true) {
+// append : « Garder ma liste ». part : ce que montre le panneau quand la demande s'écrit sur l'accueil
+function openAi(append = true, part = "ask") {
   if (asks()) save({ aiPrompt: $("tracks").value.trim() });
+  $("aiDialog").dataset.part = asks() ? part : "";
   $("aiPrompt").value = settings.aiPrompt;
   $("aiCount").value = aiCount();
   $("claudeKey").value = settings.claudeKey;
@@ -1682,13 +1732,19 @@ function renderAccount() {
   $("account").hidden = isConnected(name);
   $("accountOk").hidden = !isConnected(name);
   $("accountOk").lastElementChild.textContent = t("connected", { x: service().label });
-  $("btnAccount").lastElementChild.textContent = t(easy ? "connect" : "link", { x: service().label });
-  $("accountText").textContent = easy ? t("loginNote", { x: LOGIN[name].site }) : name === "spotify" ? "" : t(name === "qobuz" ? "qobuzIntro" : "googleIntro");
+  $("btnAccount").lastElementChild.textContent = t("connect", { x: service().label });
+  $("accountText").textContent = easy ? t("loginNote", { x: LOGIN[name].site }) : name === "spotify" ? "" : t(name === "qobuz" ? "qobuzOnce" : "googleIntro");
   document.querySelectorAll("[data-account]").forEach(box => {
     box.checked = isConnected(box.dataset.account);
     box.closest(".opt").querySelector("small").textContent = t(box.checked ? "accountOn" : "accountOff");
   });
   $("btnPass").hidden = !isConnected("qobuz");
+  // YouTube Music ne se propose qu'une fois son identifiant Google posé : son onglet ne mènerait nulle part
+  const ready = p => p !== "ytmusic" || direct(p) || settings.platform === p;
+  document.querySelectorAll(".tab, [data-account]").forEach(node => { (node.closest(".opt") || node).hidden = !ready(node.dataset.p || node.dataset.account); });
+  const tabs = [...document.querySelectorAll(".tab:not([hidden])")];
+  $("services").style.setProperty("--n", tabs.length);
+  $("services").style.setProperty("--at", tabs.findIndex(tab => tab.dataset.p === settings.platform));
 }
 
 function render() {
@@ -1734,17 +1790,18 @@ const relink = failure => { if (failure && failure.code === 401 && !oneTap(setti
 function openLink(name, why = "", next = "") {
   const on = isConnected(name) && !why;
   disk.write(PENDING_KEY, { name, next, at: Date.now() }); // le signet reviendra dans une page neuve
-  $("linkTitle").textContent = t("link", { x: SERVICES[name].label });
+  $("linkTitle").textContent = t("connect", { x: SERVICES[name].label });
   show($("linkStatus"), why, "bad");
   document.querySelectorAll("[data-link]").forEach(node => { node.hidden = node.dataset.link !== name; });
   $("qobuzOff").hidden = on;
+  $("qobuzHome").hidden = !navigator.standalone; // l'app de l'écran d'accueil d'un iPhone a son propre rangement, à part de Safari
   $("qobuzOn").hidden = !on;
   show($("keyStatus"), "");
   $("googleKey").open = !!settings.ytClientId;
   if (on && name === "qobuz") drawQr();
   $("btnCopyLink").textContent = t("copyLink");
   $("qobuzDrag").textContent = neat(dragText());
-  $("qobuzBack").textContent = neat(t("qobuzBack", { x: t("link", { x: "Qobuz" }) }));
+  $("qobuzBack").textContent = neat(t("qobuzBack", { x: t("connect", { x: "Qobuz" }) }));
   $("appIdBox").hidden = settings.qAppId === DEFAULTS.qAppId;
   $("qAppId").value = settings.qAppId;
   $("bookmark").href = bookmark();
@@ -1858,7 +1915,7 @@ function start() {
     if (tab.dataset.p === settings.platform) return; // une playlist déjà créée reste dans « Mes playlists »
     save({ platform: tab.dataset.p }); resetResults(); status(""); render();
   }));
-  on("btnAccount", "click", () => connect(settings.platform));
+  on("btnAccount", "click", () => connect(settings.platform, hasList() ? "check" : "")); // la recherche part seule au retour
   document.querySelectorAll("[data-account]").forEach(box => box.addEventListener("change", () => {
     const name = box.dataset.account;
     if (!box.checked) {
@@ -1879,9 +1936,8 @@ function start() {
     renderCount();
     showCaret();
   });
-  on("tracks", "keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy) send(); });
+  on("tracks", "keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !busy && (asks() || e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
   document.querySelectorAll("#tries button").forEach((button, i) => {
-    button.prepend(drawn(SLEEVES[i]));
     button.addEventListener("click", () => { showSleeve(i); $("tracks").value = button.textContent; $("tracks").dispatchEvent(new Event("input")); });
   });
   on("btnEdit", "click", () => { status(""); go("home"); });
@@ -1905,7 +1961,8 @@ function start() {
   on("btnCreate", "click", createPlaylist);
   on("btnExportList", "click", exportFile);
 
-  for (const id of ["btnCount", "btnAi"]) on(id, "click", () => openAi());
+  on("btnCount", "click", () => openAi(true, "count"));
+  on("btnAi", "click", () => openAi(true, "source"));
   on("aiPrompt", "input", e => { save({ aiPrompt: e.target.value }); aiStatus(""); renderCost(); });
   on("aiAppend", "change", renderCost);
   on("aiCount", "click", e => e.target.select()); // le nombre tapé remplace l'ancien ; au « focus », Safari défait la sélection
@@ -1920,10 +1977,13 @@ function start() {
   });
   on("aiModel", "change", e => { save({ aiModels: { ...settings.aiModels, [settings.aiSource]: e.target.value } }); renderEfforts(); });
   on("aiEffort", "change", e => { save({ aiEfforts: { ...settings.aiEfforts, [settings.aiSource]: e.target.value } }); renderCost(); });
-  on("claudeKey", "change", e => { save({ claudeKey: e.target.value.trim() }); delete modelLists.claude; aiStatus(""); renderAi(); });
+  on("claudeKey", "change", tryClaude);
+  on("claudeKey", "keydown", e => { if (e.key === "Enter") e.target.blur(); });
+  on("claudeKey", "paste", e => setTimeout(() => e.target.blur()));
+  on("btnClaude", "click", tryClaude);
   on("btnOpenRouter", "click", () => { if (isConnected("openrouter")) { logout("openrouter"); renderAi(); } else login("openrouter", wantsAppend() ? "append" : "ai"); });
   document.querySelectorAll("#aiPlanBox a").forEach(a => a.addEventListener("click", openWithPlan));
-  on("btnAiGo", "click", () => { if (settings.aiSource === "free" && asks()) $("aiDialog").close(); else generate(); }); // un réglage : le bouton de l'accueil lance
+  on("btnAiGo", "click", () => { if (asks() && (settings.aiSource === "free" || $("aiDialog").dataset.part === "count")) $("aiDialog").close(); else generate(); }); // un réglage : le bouton de l'accueil lance
 
   on("bookmark", "click", e => { e.preventDefault(); show($("linkStatus"), dragText()); }); // il se glisse dans les favoris, et ne sert que sur le site de Qobuz
   // Un seul bouton : champ vide, il prend ce qui est copié ; collée au champ, la clé part toute seule
@@ -1977,7 +2037,7 @@ function start() {
   restoreWork();
   if (rows.length > unsearched()) document.body.dataset.screen = "list";
   render();
-  const asked = [...$("tries").children].findIndex(button => button.textContent === $("tracks").value); // au retour d'une connexion, la même pochette
+  const asked = [...document.querySelectorAll("#tries button")].findIndex(button => button.textContent === $("tracks").value); // au retour d'une connexion, la même pochette
   showSleeve(asked < 0 ? front : asked);
   bend($("services"), "bendTop");
   bend($("dock"), "bendDock");
@@ -1986,5 +2046,7 @@ function start() {
   receiveQobuz();
   askOpener();
   finishLogin();
+  trail(); // une fois le code de connexion retiré de l'adresse
+  if (matchMedia("(hover: hover) and (pointer: fine)").matches && onHome() && !document.querySelector("dialog[open]")) $("tracks").focus({ preventScroll: true });
 }
 start();
