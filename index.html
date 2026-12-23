@@ -94,7 +94,7 @@
   @keyframes flip { from { opacity: 0; transform: perspective(500px) rotateY(-80deg) scale(.8); } }
 
   /* L'accueil : un seul champ */
-  #tracks { display: block; width: 100%; min-height: 88px; resize: none; overflow: hidden; } .twin { position: absolute; visibility: hidden; white-space: pre-wrap; overflow-wrap: break-word; }
+  #tracks { display: block; min-height: 88px; resize: none; overflow: hidden; } .twin { position: absolute; visibility: hidden; white-space: pre-wrap; overflow-wrap: break-word; }
   /* Vide, il montre un curseur qui clignote : c'est ici qu'on écrit */
   #tracks, .twin { width: calc(100% + 8px); margin-left: -8px; padding-left: 8px; } #tracks:placeholder-shown:not(:focus) { background: linear-gradient(#fff, #fff) no-repeat 0 .1em / 3px .95em; animation: caret 1.1s steps(1) infinite; } @keyframes caret { 50% { background-size: 0 0; } }
   #tracks, .twin { font-weight: 680; font-size: 34px; line-height: 1.1; letter-spacing: -.034em; caret-color: #fff; }
@@ -106,7 +106,7 @@
   .account p { font-size: 14px; color: var(--dim); margin-top: 10px; max-width: 34em; }
   .try { margin-top: auto; padding-top: 24px; } .try h2 { font-size: 15px; font-weight: 400; color: var(--dim); margin-bottom: 8px; } .try .pill { display: flex; min-height: 44px; border-radius: 22px; margin-top: 8px; text-align: left; }
   /* Mes playlists : les dernières sur l'accueil, toutes dans leur panneau */
-  .mine { margin-top: auto; padding-top: 22px; } dialog .mine { padding: 0; } .mine h2 { font-size: 20px; font-weight: 650; letter-spacing: -.025em; margin-bottom: 4px; } .mine ul, ul.mine { list-style: none; padding-left: 0; }
+  .mine { margin-top: auto; padding-top: 22px; } dialog .mine { padding: 0; } .mine h2 { margin-bottom: 4px; } .mine ul, ul.mine { list-style: none; padding-left: 0; }
   .mine li { display: flex; align-items: center; gap: 8px; } .kept { flex: 1; display: flex; align-items: center; gap: 14px; padding: 6px 0; text-align: left; } .kept > span { flex: 1; }
   .kept b, .kept small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .kept b { font-weight: 550; font-size: 17px; letter-spacing: -.015em; } .kept small { font-size: 14px; color: var(--dim); } .kept :is(img, .drawn) { width: 46px; height: 46px; flex: none; border-radius: 4px; object-fit: cover; background: #242427; }
   .forget { width: 44px; height: 44px; color: var(--dim); } #btnMineAll { margin-top: 8px; } .mine.small > :is(h2, ul) { display: none; }
@@ -116,7 +116,7 @@
     main:has(#tracks:focus:not(:placeholder-shown, .lines)) .account { display: none; } } /* il revient quand le clavier se ferme */
 
   @media (max-height: 720px) { body:has(#status:not([hidden])) .try { display: none; } [data-screen="home"] main { padding-top: 16px; padding-bottom: 16px; } .try { padding-top: 14px; } .try button:last-child { display: none; } }
-  @media (max-height: 600px) { body:has(.account:not([hidden])) .try { display: none; } } @media (max-height: 480px) { .try { display: none; } }
+  @media (max-height: 700px) { #mineList li:nth-child(3) { display: none; } } @media (max-height: 600px) { #mineList { display: none; } body:has(.account:not([hidden])) .try { display: none; } } @media (max-height: 480px) { .try { display: none; } }
   @media (pointer: coarse) and (max-height: 720px) { [data-screen="home"] main:has(#tracks:focus) { padding-top: 8px; padding-bottom: 6px; } main:has(#tracks:placeholder-shown:focus) .account { margin-top: 10px; } }
   @media (pointer: coarse) and (max-height: 600px) { #tracks, .twin { font-size: 26px; } }
 
@@ -124,7 +124,7 @@
   #plName { width: 100%; text-align: center; font-weight: 680; font-size: 30px; line-height: 1.15; letter-spacing: -.035em; text-overflow: ellipsis; }
   #summary { text-align: center; color: var(--dim); font-size: 15px; margin: 4px 0 18px; min-height: 20px; }
   #summary.done { color: var(--ok); } #summary.todo { color: #fff; }
-  .results h2 { font-size: 20px; font-weight: 650; letter-spacing: -.025em; margin: 22px 0 4px; } .results h2 small { display: block; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
+  :is(.mine, .results) h2 { font-size: 20px; font-weight: 650; letter-spacing: -.025em; } .results h2 { margin: 22px 0 4px; } .results h2 small { display: block; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
   .results ul { list-style: none; padding: 0; }
   .results li { display: flex; align-items: center; gap: 14px; padding: 11px 0; }
   .results li.in { animation: in .7s var(--soft) both; } @keyframes in { from { opacity: 0; transform: translateY(20px); } }
@@ -186,7 +186,7 @@
   .badge { font-size: 14px; color: var(--dim); } .badge + .badge::before { content: ", "; } .badge.paid { color: var(--warn); }
   #aiDetails { padding: 0 0 10px; }
   /* Chaque bouton de l'accueil ouvre sa seule partie : le nombre, le choix de l'IA, ou la demande à envoyer */
-  [data-part="count"] :is(#aiSources, .opt.tall label > span), :is([data-part="source"], [data-part="ask"]) .opt.tall, :is([data-part="source"], [data-part="ask"]) legend, [data-part="ask"] :is(.card, #aiPaid > summary) { display: none; }
+  [data-part="count"] :is(#aiSources, .opt.tall label > span), :is([data-part="source"], [data-part="ask"]) :is(.opt.tall, legend), [data-part="ask"] :is(.card, #aiPaid > summary) { display: none; }
   .cost { font-size: 14px; color: var(--warn); margin-bottom: 10px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; } th, td { text-align: left; padding: 7px 8px 7px 0; vertical-align: top; color: var(--dim); font-weight: 400; } td + td { color: #fff; }
   dialog .go { width: 100%; }
@@ -217,7 +217,7 @@
   #qr { width: min(100%, 280px); margin: 14px auto 18px; padding: 14px; border-radius: 18px; background: #fff; } #qr svg { width: 100%; height: auto; stroke: none; fill: #000; }
   .steps #bookmark { gap: 4px; min-height: 44px; padding: 6px 20px 6px 12px; border-radius: 22px; background: #fff; color: #000; font-weight: 600; cursor: grab; } #bookmark:active { cursor: grabbing; }
   .by-touch { display: none; } @media (hover: none), (pointer: coarse) { .by-mouse { display: none; } .by-touch { display: block; } }
-  #linkDialog .go { width: 100%; margin: 10px 0 6px; } #linkDialog :has(> .field:placeholder-shown) > .go { background: rgba(255,255,255,.16); color: #fff; } #linkStatus { padding: 0 0 10px; } #keyStatus { padding: 4px 0 8px; }
+  #linkDialog .go { margin: 10px 0 6px; } #linkDialog :has(> .field:placeholder-shown) > .go, #qobuzOff:has(#qToken:not(:placeholder-shown)) #bookmark { background: rgba(255,255,255,.16); color: #fff; } #linkStatus { padding: 0 0 10px; } #keyStatus { padding: 4px 0 8px; }
 </style>
 </head>
 <body data-screen="home">
@@ -271,11 +271,11 @@
       <button id="btnCount" class="pill press" data-lock type="button" aria-haspopup="dialog"><b></b><svg><use href="#i-down"/></svg></button>
       <button id="btnAi" class="pill press" data-lock type="button" aria-haspopup="dialog"><svg><use href="#i-spark"/></svg><b></b><svg><use href="#i-down"/></svg></button>
     </div>
-    <div class="account on-home" id="account">
+    <div class="account on-home" id="account" hidden>
       <button id="btnAccount" class="go press" data-lock type="button"><svg><use href="#i-link"/></svg><b></b></button>
       <p id="accountText"></p>
     </div>
-    <p class="linked on-home" id="accountOk"><svg><use href="#i-ok"/></svg><span></span></p>
+    <p class="linked on-home" id="accountOk" hidden><svg><use href="#i-ok"/></svg><span></span></p>
     <div class="try on-home" id="tries">
       <h2 data-t="examples"></h2>
       <button class="pill press" type="button" data-t="try1"></button>
@@ -433,8 +433,8 @@
     </div>
   </dialog>
 
-<script src="i18n.js?v=15" defer></script>
-<script src="ui.js?v=15" defer></script>
-<script src="app.js?v=15" defer></script>
+<script src="i18n.js?v=16" defer></script>
+<script src="ui.js?v=16" defer></script>
+<script src="app.js?v=16" defer></script>
 </body>
 </html>
